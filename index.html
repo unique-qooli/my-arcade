@@ -3,22 +3,52 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>나의 작품 포트폴리오</title>
+<title>MY ARCADE — 웹 게임 · 3D 작품 포트폴리오</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Noto+Sans+KR:wght@400;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
+<!-- 배경: 은하 + 네온 격자 + CRT 주사선 (장식) -->
+<div class="bg" aria-hidden="true">
+  <div class="bg-stars"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-scan"></div>
+</div>
+
 <!-- ========== 공통 메뉴 ========== -->
 <header class="nav">
-  <div class="wrap">
-    <a href="index.html" class="logo">MY <span>ARCADE</span></a>
-    <nav>
+  <div class="wrap nav-inner">
+    <a href="index.html" class="logo"><span class="logo-dot" aria-hidden="true"></span><span lang="en">MY ARCADE</span></a>
+    <nav aria-label="작품 바로가기 및 방명록">
       <ul>
-        <li><a href="game01.html" class="work"><span class="ico">🧱</span><span class="t">벽돌깨기</span></a></li>
-        <li><a href="home-3d.html" class="work"><span class="ico">🏠</span><span class="t">3D 집 투어</span></a></li>
-        <li><a href="../3D_making/world.html" class="work"><span class="ico">🏰</span><span class="t">성 RPG</span></a></li>
+        <li>
+          <a href="game01.html" class="work w-pink" data-section="work-breakout" aria-label="벽돌깨기" title="벽돌깨기">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="4" rx="1"/><rect x="13" y="4" width="8" height="4" rx="1"/><rect x="8" y="10" width="8" height="4" rx="1"/><circle cx="12" cy="17" r="1.6"/><rect x="7" y="20" width="10" height="2" rx="1"/></svg>
+            <span class="t">벽돌깨기</span>
+          </a>
+        </li>
+        <li>
+          <a href="home-3d.html" class="work w-mint" data-section="work-home3d" aria-label="우리 집 3D 투어" title="우리 집 3D 투어">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9Z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>
+            <span class="t">3D 투어</span>
+          </a>
+        </li>
+        <li>
+          <a href="../3D_making/world.html" class="work w-violet" data-section="work-castle" aria-label="중세 성 RPG" title="중세 성 미니 RPG">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V8h3V5h3v3h2V4h2v4h2V5h3v3h3v13Z"/><path d="M10 21v-4a2 2 0 0 1 4 0v4"/></svg>
+            <span class="t">성 RPG</span>
+          </a>
+        </li>
         <li class="sep" aria-hidden="true"></li>
-        <li><a href="#guestbook" class="gb">방명록</a></li>
+        <li>
+          <a href="#guestbook" class="gb" data-section="guestbook" aria-label="방명록" title="방명록">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h7"/><path d="m14 20 1-3.5 5.5-5.5 2.5 2.5-5.5 5.5Z"/></svg>
+            <span class="t">방명록</span>
+          </a>
+        </li>
       </ul>
     </nav>
   </div>
@@ -27,148 +57,138 @@
 <main class="wrap">
 
   <!-- ========== 내 소개 ========== -->
-  <section id="about">
+  <section id="about" class="hero-sec">
     <div class="hero">
-      <div class="avatar" aria-hidden="true">🎮</div>
-      <div>
-        <p class="hello">안녕하세요! 👋</p>
-        <h1>상상한 세계를<br><em>직접 플레이할 수 있게</em> 만듭니다</h1>
-        <p class="desc">
-          제 작은 아케이드에 오신 것을 환영해요!
-          손맛 있는 2D 게임부터 마우스로 돌려 보는 3D 공간, 직접 걸어 다니며 모험하는 RPG까지
-          하나씩 만들어 온 작품들을 모았어요. 마음에 드는 카드를 골라 바로 즐겨 보시고,
-          아래 방명록에 소감도 남겨 주세요.
-        </p>
+      <span class="corner tl" aria-hidden="true"></span>
+      <span class="corner tr" aria-hidden="true"></span>
+      <span class="corner bl" aria-hidden="true"></span>
+      <span class="corner br" aria-hidden="true"></span>
+
+      <div class="emblem neon-on" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <path d="M18 22H46C51.5 22 55 26.5 55 32.5L53.5 42.5C53 46 50 48 47 47.5C44.5 47 42.5 45 41 42.5L39.5 40H24.5L23 42.5C21.5 45 19.5 47 17 47.5C14 48 11 46 10.5 42.5L9 32.5C9 26.5 12.5 22 18 22Z" stroke="#22f0ff" stroke-width="2.5" stroke-linejoin="round" fill="#0f1024"/>
+          <path d="M21 29V37M17 33H25" stroke="#ffe94d" stroke-width="2.5" stroke-linecap="round"/>
+          <circle cx="42" cy="30" r="2.2" fill="#ff2bd6"/>
+          <circle cx="47" cy="34" r="2.2" fill="#22f0ff"/>
+          <circle cx="37" cy="34" r="2.2" fill="#3dffb5"/>
+          <circle cx="42" cy="38" r="2.2" fill="#ffe94d"/>
+        </svg>
       </div>
+
+      <p class="pill"><span class="pill-dot" aria-hidden="true"></span><span lang="en">INSERT COIN · PLAYER 1</span></p>
+      <p class="hello">안녕하세요! 웹 브라우저 위에서 바로 즐기는 작은 오락실입니다.</p>
+
+      <h1 class="neon-on">상상한 세계를 <em>직접 플레이할 수 있게</em> 만듭니다</h1>
+
+      <p class="desc">
+        손맛 있는 2D 아케이드 게임부터 마우스로 돌려 보는 3D 공간, 직접 걸어 다니며 모험하는 RPG까지
+        별도 설치 없이 브라우저에서 바로 실행할 수 있는 작품들을 모았어요.
+        마음에 드는 카드를 골라 바로 즐겨 보시고, 아래 방명록에 소감도 남겨 주세요.
+      </p>
     </div>
   </section>
 
   <!-- ========== 작품 카드 ========== -->
   <section id="works">
     <div class="section-title">
-      <h2>🕹️ 내 작품</h2>
-      <small>총 3개 · 카드를 눌러 실행</small>
+      <div>
+        <span class="eyebrow pink" lang="en">ARCADE CABINETS · 03</span>
+        <h2>플레이할 작품 선택</h2>
+      </div>
+      <p>2D 게임 1편 · 3D 작품 2편 — 버튼을 누르면 바로 실행돼요</p>
     </div>
 
     <div class="cards">
       <!-- 작품 1: 벽돌깨기 -->
-      <article class="card">
+      <article class="card c-pink" id="work-breakout">
         <div class="thumb">
-          <span class="badge">2D 아케이드</span>
           <svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-            <rect width="300" height="170" fill="#141633"/>
-            <g>
-              <rect x="20"  y="22" width="46" height="14" rx="3" fill="#ff6ea8"/>
-              <rect x="72"  y="22" width="46" height="14" rx="3" fill="#ff6ea8"/>
-              <rect x="124" y="22" width="46" height="14" rx="3" fill="#ff6ea8"/>
-              <rect x="176" y="22" width="46" height="14" rx="3" fill="#ff6ea8"/>
-              <rect x="228" y="22" width="46" height="14" rx="3" fill="#ff6ea8"/>
-              <rect x="20"  y="42" width="46" height="14" rx="3" fill="#ffcc4d"/>
-              <rect x="72"  y="42" width="46" height="14" rx="3" fill="#ffcc4d"/>
-              <rect x="176" y="42" width="46" height="14" rx="3" fill="#ffcc4d"/>
-              <rect x="228" y="42" width="46" height="14" rx="3" fill="#ffcc4d"/>
-              <rect x="20"  y="62" width="46" height="14" rx="3" fill="#6ee7ff"/>
-              <rect x="124" y="62" width="46" height="14" rx="3" fill="#6ee7ff"/>
-              <rect x="228" y="62" width="46" height="14" rx="3" fill="#6ee7ff"/>
-            </g>
-            <circle cx="150" cy="112" r="7" fill="#fff"/>
-            <path d="M150 112 L190 70" stroke="#ffffff55" stroke-width="2" stroke-dasharray="4 4"/>
-            <rect x="112" y="146" width="76" height="10" rx="5" fill="#8b9bff"/>
+            <rect width="300" height="170" fill="#0b0d24"/>
+            <text x="16" y="20" fill="#22f0ff" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">SCORE 0480</text>
+            <text x="230" y="20" fill="#ff4da6" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">LIVES ♥♥♥</text>
+            <rect x="20"  y="34" width="48" height="14" rx="2" fill="#ff4da6"/>
+            <rect x="73"  y="34" width="48" height="14" rx="2" fill="#ff4da6"/>
+            <rect x="126" y="34" width="48" height="14" rx="2" fill="#ffe94d"/>
+            <rect x="179" y="34" width="48" height="14" rx="2" fill="#22f0ff"/>
+            <rect x="232" y="34" width="48" height="14" rx="2" fill="#ff4da6"/>
+            <rect x="20"  y="53" width="48" height="14" rx="2" fill="#ffe94d"/>
+            <rect x="73"  y="53" width="48" height="14" rx="2" fill="#22f0ff"/>
+            <rect x="179" y="53" width="48" height="14" rx="2" fill="#ff4da6"/>
+            <rect x="232" y="53" width="48" height="14" rx="2" fill="#ffe94d"/>
+            <rect x="46"  y="72" width="48" height="14" rx="2" fill="#22f0ff" opacity=".85"/>
+            <rect x="205" y="72" width="48" height="14" rx="2" fill="#22f0ff" opacity=".85"/>
+            <line x1="150" y1="138" x2="178" y2="96" stroke="#22f0ff" stroke-width="2" stroke-dasharray="4 4" opacity=".6"/>
+            <circle cx="178" cy="96" r="10" fill="#22f0ff" opacity=".25"/>
+            <circle cx="178" cy="96" r="6" fill="#eef0ff"/>
+            <rect x="112" y="142" width="76" height="10" rx="5" fill="#ff4da6"/>
+            <rect x="124" y="144" width="52" height="4" rx="2" fill="#ffd8ee" opacity=".7"/>
           </svg>
         </div>
         <div class="card-body">
+          <span class="badge">2D 아케이드</span>
           <h3>벽돌깨기</h3>
           <p>패들로 공을 튕겨 벽돌을 모두 부수는 클래식 아케이드 게임. 스테이지·목숨·최고 점수 기록까지 담았어요.</p>
-          <div class="keys"><b>조작</b> ← → / 마우스 이동 · Space / 클릭 발사 · P 일시정지</div>
-          <a class="play" href="game01.html">▶ 플레이하기</a>
+          <p class="keys"><b>조작</b> ← → / 마우스 이동 · Space / 클릭 발사 · P 일시정지</p>
+          <a class="play" href="game01.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7Z"/></svg>플레이하기</a>
         </div>
       </article>
 
       <!-- 작품 2: 우리 집 3D 투어 -->
-      <article class="card">
+      <article class="card c-mint" id="work-home3d">
         <div class="thumb">
-          <span class="badge">3D 인테리어</span>
           <svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-            <defs>
-              <linearGradient id="sky2" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="#2b3f7a"/><stop offset="1" stop-color="#5b7fc7"/>
-              </linearGradient>
-            </defs>
-            <rect width="300" height="170" fill="url(#sky2)"/>
-            <!-- 아이소메트릭 바닥 -->
-            <polygon points="150,60 260,112 150,164 40,112" fill="#d9b98c"/>
-            <!-- 왼쪽 벽 -->
-            <polygon points="40,112 150,60 150,30 40,82" fill="#f1ece2"/>
-            <!-- 오른쪽 벽 -->
-            <polygon points="150,60 260,112 260,82 150,30" fill="#dcd6ca"/>
-            <!-- 칸막이 벽 -->
-            <polygon points="150,112 205,138 205,116 150,90" fill="#cfc8ba"/>
-            <!-- 소파 -->
-            <polygon points="80,112 120,131 120,121 80,102" fill="#6a7fd8"/>
-            <polygon points="80,102 120,121 128,117 88,98" fill="#8597ea"/>
-            <!-- 침대 -->
-            <polygon points="185,92 225,111 205,121 165,102" fill="#ffffff"/>
-            <polygon points="205,121 225,111 225,116 205,126" fill="#c9cdd8"/>
-            <!-- 식탁 -->
-            <polygon points="130,135 150,145 140,150 120,140" fill="#8a5a3a"/>
-            <!-- 창문 -->
-            <polygon points="70,82 100,68 100,82 70,96" fill="#9fdcff"/>
+            <rect width="300" height="170" fill="#091521"/>
+            <ellipse cx="150" cy="144" rx="88" ry="12" fill="none" stroke="#3dffb5" stroke-width="1.5" stroke-dasharray="6 4" opacity=".7"/>
+            <polygon points="150,140 70,100 150,60 230,100" fill="#1b3a3a" stroke="#3dffb5" stroke-width="2"/>
+            <polygon points="70,100 70,48 150,12 150,60" fill="#16283d" stroke="#3dffb5" stroke-width="1.5"/>
+            <polygon points="150,60 150,12 230,48 230,100" fill="#1e324a" stroke="#22f0ff" stroke-width="1.5"/>
+            <polygon points="172,38 206,53 206,77 172,62" fill="#22f0ff" opacity=".45" stroke="#eef0ff" stroke-width="1"/>
+            <polygon points="122,95 150,81 174,93 146,107" fill="#d4a373" stroke="#ffe94d" stroke-width="1"/>
+            <polygon points="88,88 110,99 110,92 88,81" fill="#b366ff" opacity=".8"/>
+            <text x="16" y="22" fill="#3dffb5" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">3D ORBIT</text>
           </svg>
         </div>
         <div class="card-body">
+          <span class="badge">3D 인테리어</span>
           <h3>우리 집 3D 투어</h3>
           <p>Three.js로 만든 3D 아파트 모델. 마우스로 돌려 보고 확대하며 집 안 곳곳을 둘러볼 수 있어요.</p>
-          <div class="keys"><b>조작</b> 드래그 회전 · 휠 확대/축소 · "벽 낮추기"로 안쪽 보기</div>
-          <a class="play" href="home-3d.html">▶ 둘러보기</a>
+          <p class="keys"><b>조작</b> 드래그 회전 · 휠 확대/축소 · "벽 낮추기"로 안쪽 보기</p>
+          <a class="play" href="home-3d.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7Z"/></svg>둘러보기</a>
         </div>
       </article>
 
       <!-- 작품 3: 중세 성 미니 RPG -->
-      <article class="card">
+      <article class="card c-violet" id="work-castle">
         <div class="thumb">
-          <span class="badge">3D RPG</span>
           <svg viewBox="0 0 300 170" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <defs>
-              <linearGradient id="sky3" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="#1a1238"/><stop offset="1" stop-color="#5a3a6e"/>
+              <linearGradient id="castleNight" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#1d0f36"/><stop offset="1" stop-color="#0b0816"/>
               </linearGradient>
             </defs>
-            <rect width="300" height="170" fill="url(#sky3)"/>
-            <circle cx="245" cy="38" r="16" fill="#fff4c2"/>
-            <circle cx="40" cy="30" r="1.5" fill="#fff"/><circle cx="90" cy="18" r="1.2" fill="#fff"/>
-            <circle cx="190" cy="25" r="1.3" fill="#fff"/><circle cx="130" cy="40" r="1" fill="#fff"/>
-            <!-- 성 -->
-            <g fill="#3b3550">
-              <rect x="70" y="70" width="160" height="100"/>
-              <rect x="50" y="45" width="40" height="125"/>
-              <rect x="210" y="45" width="40" height="125"/>
-              <rect x="125" y="35" width="50" height="135"/>
-              <!-- 성가퀴 -->
-              <rect x="50" y="37" width="10" height="10"/><rect x="65" y="37" width="10" height="10"/><rect x="80" y="37" width="10" height="10"/>
-              <rect x="210" y="37" width="10" height="10"/><rect x="225" y="37" width="10" height="10"/><rect x="240" y="37" width="10" height="10"/>
-              <rect x="125" y="27" width="10" height="10"/><rect x="145" y="27" width="10" height="10"/><rect x="165" y="27" width="10" height="10"/>
-            </g>
-            <!-- 깃발 -->
-            <line x1="150" y1="27" x2="150" y2="5" stroke="#ccc" stroke-width="2"/>
-            <polygon points="150,5 168,10 150,15" fill="#ff6ea8"/>
-            <!-- 문 & 창 -->
-            <path d="M135 170 V140 a15 15 0 0 1 30 0 V170 Z" fill="#1a1426"/>
-            <rect x="64" y="70" width="10" height="16" rx="5" fill="#ffcc4d"/>
-            <rect x="226" y="70" width="10" height="16" rx="5" fill="#ffcc4d"/>
-            <rect x="145" y="60" width="10" height="16" rx="5" fill="#ffcc4d"/>
-            <!-- 검 -->
-            <g transform="translate(36 150) rotate(-40)">
-              <rect x="-2" y="-34" width="4" height="30" fill="#e6ecff"/>
-              <rect x="-8" y="-4" width="16" height="3" fill="#ffcc4d"/>
-              <rect x="-1.5" y="-1" width="3" height="8" fill="#8a5a3a"/>
-            </g>
+            <rect width="300" height="170" fill="url(#castleNight)"/>
+            <circle cx="40" cy="30" r="1.4" fill="#eef0ff"/><circle cx="92" cy="18" r="1.1" fill="#eef0ff"/>
+            <circle cx="196" cy="24" r="1.2" fill="#eef0ff"/><circle cx="276" cy="80" r="1" fill="#eef0ff"/>
+            <circle cx="242" cy="36" r="16" fill="#b366ff" opacity=".28"/>
+            <circle cx="242" cy="36" r="10" fill="#eef0ff" opacity=".85"/>
+            <path d="M40 150V64H62V50H82V64H106V42H126V56H174V42H194V64H218V50H238V64H260V150H40Z" fill="#171429" stroke="#b366ff" stroke-width="2"/>
+            <path d="M124 150V104C124 88 176 88 176 104V150H124Z" fill="#07070f" stroke="#ffe94d" stroke-width="1.5"/>
+            <circle cx="102" cy="108" r="12" fill="#ffe94d" opacity=".22"/>
+            <circle cx="102" cy="108" r="4" fill="#ffe94d"/>
+            <circle cx="198" cy="108" r="12" fill="#ffe94d" opacity=".22"/>
+            <circle cx="198" cy="108" r="4" fill="#ffe94d"/>
+            <polygon points="140,104 145,96 150,102 155,96 160,104" fill="#ffe94d"/>
+            <circle cx="150" cy="116" r="10" fill="#eef0ff"/>
+            <circle cx="146" cy="115" r="2" fill="#b366ff"/>
+            <circle cx="154" cy="115" r="2" fill="#b366ff"/>
           </svg>
         </div>
         <div class="card-body">
+          <span class="badge">3D RPG</span>
           <h3>중세 성 미니 RPG</h3>
           <p>1인칭으로 중세 성을 탐험하며 문을 열고, 적을 처치하고, 해골 왕에 도전하는 3D 미니 RPG예요.</p>
-          <div class="keys"><b>조작</b> WASD 이동 · 마우스 시점 · 클릭 공격 · V 시점 전환</div>
-          <a class="play" href="../3D_making/world.html">▶ 모험 시작</a>
+          <p class="keys"><b>조작</b> WASD 이동 · 마우스 시점 · 클릭 공격 · V 시점 전환</p>
+          <a class="play" href="../3D_making/world.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7Z"/></svg>모험 시작</a>
         </div>
       </article>
     </div>
@@ -177,31 +197,49 @@
   <!-- ========== 방명록 ========== -->
   <section id="guestbook">
     <div class="section-title">
-      <h2>📝 방명록</h2>
-      <small id="gbCount">0개의 글</small>
+      <div>
+        <span class="eyebrow cyan" lang="en">HIGH SCORE &amp; GUESTBOOK</span>
+        <h2>방명록</h2>
+      </div>
+      <p>플레이 소감이나 응원 한마디를 남겨 주세요</p>
     </div>
 
     <div class="guestbook">
-      <form class="gb-form" id="gbForm" autocomplete="off">
-        <div>
-          <label for="gbName">닉네임</label>
-          <input id="gbName" maxlength="20" placeholder="예) 벽돌왕" required>
+      <form class="panel gb-form" id="gbForm" autocomplete="off">
+        <h3>소감 남기기</h3>
+        <div class="field">
+          <div class="field-head">
+            <label for="gbName">닉네임</label>
+            <span class="count" aria-hidden="true"><span id="gbNameLen">0</span> / 20</span>
+          </div>
+          <input id="gbName" maxlength="20" placeholder="예) 벽돌왕 (최대 20자)" required>
         </div>
-        <div>
-          <label for="gbMsg">소감</label>
-          <textarea id="gbMsg" rows="4" maxlength="200" placeholder="작품을 해 본 소감을 남겨 주세요!" required></textarea>
-          <div class="count"><span id="gbLen">0</span> / 200</div>
+        <div class="field">
+          <div class="field-head">
+            <label for="gbMsg">소감</label>
+            <span class="count" aria-hidden="true"><span id="gbLen">0</span> / 200</span>
+          </div>
+          <textarea id="gbMsg" rows="4" maxlength="200" placeholder="작품을 해 본 소감을 남겨 주세요! (최대 200자)" required></textarea>
         </div>
-        <button type="submit">남기기 ✍️</button>
+        <button type="submit" class="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20 21 12 3 4l2.5 8Zm2.5-8H12"/></svg>
+          방명록 남기기
+        </button>
       </form>
 
-      <ul class="gb-list" id="gbList"></ul>
+      <div class="panel gb-board">
+        <div class="board-head">
+          <h3>방문자 기록</h3>
+          <span class="num-badge" id="gbCount" role="status">0개의 글</span>
+        </div>
+        <ul class="gb-list" id="gbList"></ul>
+      </div>
     </div>
   </section>
 </main>
 
 <footer>
-  © 2026 MY ARCADE · Claude와 함께 만든 작품 모음
+  © 2026 <span lang="en">MY ARCADE</span> · Claude와 함께 만든 작품 모음
 </footer>
 
 <script src="script.js"></script>
