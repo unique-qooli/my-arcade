@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>블록 낙하 퍼즐</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: #14161f; color: #e8eaf0; font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+  }
+  .wrap { display: flex; gap: 24px; align-items: flex-start; position: relative; }
+  #board { background: #0b0c12; border: 2px solid #3a3f55; border-radius: 6px; display: block; }
+  .side { width: 170px; display: flex; flex-direction: column; gap: 16px; }
+  .panel { background: #1d2030; border: 1px solid #2e3246; border-radius: 8px; padding: 12px; }
+  .panel h3 { margin: 0 0 8px; font-size: 13px; color: #9aa0b8; letter-spacing: 1px; }
+  .value { font-size: 26px; font-weight: 700; }
+  #next { display: block; margin: 0 auto; }
+  .keys { font-size: 12px; line-height: 1.8; color: #9aa0b8; }
+  .keys b { color: #e8eaf0; }
+  #overlay {
+    position: absolute; left: 0; top: 0; width: 304px; height: 604px;
+    display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    background: rgba(8, 9, 14, 0.85); border-radius: 6px;
+  }
+  #overlay.show { display: flex; }
+  #overlay h2 { margin: 0; font-size: 30px; }
+  #overlay p { margin: 0; font-size: 18px; color: #c5c9d8; }
+  #overlay .final { font-size: 40px; font-weight: 800; color: #ffd166; }
+  button {
+    margin-top: 8px; padding: 12px 28px; font-size: 16px; font-weight: 700; cursor: pointer;
+    border: none; border-radius: 8px; background: #4f7cff; color: #fff;
+  }
+  button:hover { background: #6b91ff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="board" width="300" height="600"></canvas>
+  <div id="overlay">
+    <h2 id="ovTitle">게임 오버</h2>
+    <p>최종 점수</p>
+    <div class="final" id="finalScore">0</div>
+    <button id="restart">다시 시작</button>
+  </div>
+  <div class="side">
+    <div class="panel"><h3>다음 블록</h3><canvas id="next" width="120" height="120"></canvas></div>
+    <div class="panel"><h3>점수</h3><div class="value" id="score">0</div></div>
+    <div class="panel"><h3>줄 / 레벨</h3><div class="value"><span id="lines">0</span> / <span id="level">1</span></div></div>
+    <div class="panel keys">
+      <b>← →</b> 이동<br>
+      <b>↑</b> 회전<br>
+      <b>↓</b> 천천히 내리기<br>
+      <b>Space</b> 즉시 내리기<br>
+      <b>P</b> 일시정지
+    </div>
+  </div>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, SIZE = 30;
+const board = document.getElementById('board');
+const ctx = board.getContext('2d');
+const nextCtx = document.getElementById('next').getContext('2d');
+const overlay = document.getElementById('overlay');
+
+const SHAPES = {
+  I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1],[0,0,0]],
+  S: [[0,1,1],[1,1,0],[0,0,0]],
+  Z: [[1,1,0],[0,1,1],[0,0,0]],
+  J: [[1,0,0],[1,1,1],[0,0,0]],
+  L: [[0,0,1],[1,1,1],[0,0,0]],
+};
+const COLORS = { I:'#4cc9f0', O:'#ffd166', T:'#b388ff', S:'#06d6a0', Z:'#ef476f', J:'#4f7cff', L:'#ff9f43' };
+const LINE_POINTS = [0, 100, 300, 500, 800];
+
+let grid, current, next, bag, score, lines, level, dropTimer, lastTime, running, paused;
+
+function newGrid() { return Array.from({ length: ROWS }, () => Array(COLS).fill(null)); }
+
+function pullType() {
+  if (!bag || bag.length === 0) {
+    bag = Object.keys(SHAPES);
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+  }
+  return bag.pop();
+}
+
+function makePiece(type) {
+  const shape = SHAPES[type].map(r => r.slice());
+  return { type, shape, x: Math.floor((COLS - shape[0].length) / 2), y: type === 'I' ? -1 : 0 };
+}
+
+function collides(shape, x, y) {
+  for (let r = 0; r < shape.length; r++)
+    for (let c = 0; c < shape[r].length; c++) {
+      if (!shape[r][c]) continue;
+      const nx = x + c, ny = y + r;
+      if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
+      if (ny >= 0 && grid[ny][nx]) return true;
+    }
+  return false;
+}
+
+function rotate(shape) {
+  const n = shape.length;
+  return shape.map((row, r) => row.map((_, c) => shape[n - 1 - c][r]));
+}
+
+function tryRotate() {
+  const rotated = rotate(current.shape);
+  for (const kick of [0, -1, 1, -2, 2]) {
+    if (!collides(rotated, current.x + kick, current.y)) {
+      current.shape = rotated;
+      current.x += kick;
+      return;
+    }
+  }
+}
+
+function move(dx) {
+  if (!collides(current.shape, current.x + dx, current.y)) current.x += dx;
+}
+
+function softDrop() {
+  if (!collides(current.shape, current.x, current.y + 1)) {
+    current.y++;
+    score += 1;
+  } else {
+    lockPiece();
+  }
+  dropTimer = 0;
+}
+
+function hardDrop() {
+  let dist = 0;
+  while (!collides(current.shape, current.x, current.y + 1)) { current.y++; dist++; }
+  score += dist * 2;
+  lockPiece();
+}
+
+function lockPiece() {
+  const { shape, x, y, type } = current;
+  for (let r = 0; r < shape.length; r++)
+    for (let c = 0; c < shape[r].length; c++) {
+      if (!shape[r][c]) continue;
+      if (y + r < 0) { gameOver(); return; }
+      grid[y + r][x + c] = type;
+    }
+  clearLines();
+  spawn();
+}
+
+function clearLines() {
+  let cleared = 0;
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (grid[r].every(cell => cell)) {
+      grid.splice(r, 1);
+      grid.unshift(Array(COLS).fill(null));
+      cleared++;
+      r++;
+    }
+  }
+  if (cleared) {
+    score += LINE_POINTS[cleared] * level;
+    lines += cleared;
+    level = Math.floor(lines / 10) + 1;
+  }
+  updateHUD();
+}
+
+function spawn() {
+  current = next ? makePiece(next) : makePiece(pullType());
+  next = pullType();
+  if (collides(current.shape, current.x, current.y)) gameOver();
+  drawNext();
+}
+
+function dropInterval() { return Math.max(80, 800 - (level - 1) * 70); }
+
+function updateHUD() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('lines').textContent = lines;
+  document.getElementById('level').textContent = level;
+}
+
+function drawCell(c, x, y, color, size, alpha = 1) {
+  c.globalAlpha = alpha;
+  c.fillStyle = color;
+  c.fillRect(x + 1, y + 1, size - 2, size - 2);
+  c.fillStyle = 'rgba(255,255,255,0.25)';
+  c.fillRect(x + 1, y + 1, size - 2, 4);
+  c.fillStyle = 'rgba(0,0,0,0.2)';
+  c.fillRect(x + 1, y + size - 5, size - 2, 4);
+  c.globalAlpha = 1;
+}
+
+function draw() {
+  ctx.fillStyle = '#0b0c12';
+  ctx.fillRect(0, 0, board.width, board.height);
+  ctx.strokeStyle = '#181b26';
+  for (let c = 1; c < COLS; c++) { ctx.beginPath(); ctx.moveTo(c * SIZE, 0); ctx.lineTo(c * SIZE, ROWS * SIZE); ctx.stroke(); }
+  for (let r = 1; r < ROWS; r++) { ctx.beginPath(); ctx.moveTo(0, r * SIZE); ctx.lineTo(COLS * SIZE, r * SIZE); ctx.stroke(); }
+
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++)
+      if (grid[r][c]) drawCell(ctx, c * SIZE, r * SIZE, COLORS[grid[r][c]], SIZE);
+
+  if (!current) return;
+  // 고스트(착지 위치 미리보기)
+  let gy = current.y;
+  while (!collides(current.shape, current.x, gy + 1)) gy++;
+  eachCell(current.shape, (r, c) => {
+    if (gy + r >= 0) drawCell(ctx, (current.x + c) * SIZE, (gy + r) * SIZE, COLORS[current.type], SIZE, 0.2);
+  });
+  eachCell(current.shape, (r, c) => {
+    if (current.y + r >= 0) drawCell(ctx, (current.x + c) * SIZE, (current.y + r) * SIZE, COLORS[current.type], SIZE);
+  });
+
+  if (paused) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, board.width, board.height);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 28px "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('일시정지', board.width / 2, board.height / 2);
+  }
+}
+
+function eachCell(shape, fn) {
+  for (let r = 0; r < shape.length; r++)
+    for (let c = 0; c < shape[r].length; c++)
+      if (shape[r][c]) fn(r, c);
+}
+
+function drawNext() {
+  const s = 24, shape = SHAPES[next];
+  nextCtx.clearRect(0, 0, 120, 120);
+  let minR = 9, maxR = -1, minC = 9, maxC = -1;
+  eachCell(shape, (r, c) => { minR = Math.min(minR, r); maxR = Math.max(maxR, r); minC = Math.min(minC, c); maxC = Math.max(maxC, c); });
+  const ox = (120 - (maxC - minC + 1) * s) / 2 - minC * s;
+  const oy = (120 - (maxR - minR + 1) * s) / 2 - minR * s;
+  eachCell(shape, (r, c) => drawCell(nextCtx, ox + c * s, oy + r * s, COLORS[next], s));
+}
+
+function gameOver() {
+  running = false;
+  document.getElementById('finalScore').textContent = score;
+  overlay.classList.add('show');
+}
+
+function loop(time) {
+  if (!running) { draw(); return; }
+  const dt = time - lastTime;
+  lastTime = time;
+  if (!paused) {
+    dropTimer += dt;
+    if (dropTimer >= dropInterval()) {
+      dropTimer = 0;
+      if (!collides(current.shape, current.x, current.y + 1)) current.y++;
+      else lockPiece();
+    }
+    updateHUD();
+  }
+  draw();
+  if (running) requestAnimationFrame(loop);
+  else draw();
+}
+
+function start() {
+  grid = newGrid();
+  bag = []; next = null;
+  score = 0; lines = 0; level = 1;
+  dropTimer = 0; paused = false; running = true;
+  overlay.classList.remove('show');
+  spawn();
+  updateHUD();
+  lastTime = performance.now();
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener('keydown', e => {
+  if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+  if (!running) {
+    if (e.key === 'Enter') start();
+    return;
+  }
+  if (e.key === 'p' || e.key === 'P') { paused = !paused; return; }
+  if (paused) return;
+  switch (e.key) {
+    case 'ArrowLeft': move(-1); break;
+    case 'ArrowRight': move(1); break;
+    case 'ArrowUp': tryRotate(); break;
+    case 'ArrowDown': softDrop(); break;
+    case ' ': hardDrop(); break;
+  }
+  if (running) draw();
+});
+
+document.getElementById('restart').addEventListener('click', () => { document.getElementById('restart').blur(); start(); });
+
+start();
+</script>
+</body>
+</html>

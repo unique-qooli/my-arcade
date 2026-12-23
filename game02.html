@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IRON FIST '87</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #07070f; color: #eef0ff;
+    font-family: "Pretendard", "Malgun Gothic", system-ui, sans-serif; overflow: hidden; }
+  #bar { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px;
+    background: #12132a; border-bottom: 1px solid #2e3266; font-size: 13px; white-space: nowrap; overflow-x: auto; }
+  #bar a { color: #ffcc4d; text-decoration: none; font-weight: 800; margin-right: 6px; }
+  #bar button { font: inherit; font-weight: 700; padding: 5px 10px; border-radius: 8px; cursor: pointer;
+    border: 1px solid #3a3f7a; background: #20234a; color: #eef0ff; }
+  #bar button.on { background: #ffcc4d; color: #1b1b1b; border-color: #ffcc4d; }
+  #bar .keys { color: #a3a8d6; margin-left: 8px; }
+  #bar .keys b { color: #eef0ff; }
+  #stage { height: calc(100% - 44px); display: flex; align-items: center; justify-content: center; }
+  canvas { width: min(100vw, calc((100vh - 44px) * 16 / 9)); aspect-ratio: 16 / 9;
+    image-rendering: pixelated; background: #000; display: block; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <a href="index.html">← MY ARCADE</a>
+  <button id="btnInput">INPUT: KEYDOWN</button>
+  <button id="btnDebug">DEBUG BOXES (F1)</button>
+  <button id="btnSound" class="on">SOUND ON</button>
+  <span class="keys"><b>이동</b> 방향키 · <b>펀치</b> Space / Z / A · <b>킥</b> X / C / S &nbsp;|&nbsp; <b>필살기</b> 기공탄 ↓↘→+P 또는 Q · 천승권 →↓↘+P 또는 W · 회전각 ↓↙←+K 또는 E</span>
+</div>
+<div id="stage"><canvas id="cv" width="960" height="540"></canvas></div>
+
+<script>
+"use strict";
+(() => {
+// =====================================================================
+// 1. CONFIG
+// =====================================================================
+const W = 960, H = 540, GROUND = 460, WALL = 40, HALF = 28;
+const XMIN = WALL + HALF, XMAX = W - WALL - HALF;
+const DT = 1 / 60;
+const GRAV = 0.75, JUMP_VY = 15, JUMP_VX = 3.5, WALK_F = 3.0, WALK_B = 2.4;
+const BUF_FRAMES = 10, HIST_LEN = 26, HITSTOP = 4;
+const BTNS = ['LP', 'MP', 'HP', 'LK', 'MK', 'HK'];
+// 원버튼 필살기 보조키 → 필살기 이름 (강도는 중(M) 고정)
+const SP_BTNS = { SPQ: 'proj', SPW: 'rising', SPE: 'whirl' };
+const ALL_BTNS = [...BTNS, ...Object.keys(SP_BTNS)];
+// 1P 전용 키맵 (2P 키 매핑 없음 — 2P 슬롯은 항상 CPU)
+const KEYMAP = {
+  up: 'ArrowUp', left: 'ArrowLeft', down: 'ArrowDown', right: 'ArrowRight',
+  LP: 'Space', MP: 'KeyZ', HP: 'KeyA', LK: 'KeyX', MK: 'KeyC', HK: 'KeyS',
+  SPQ: 'KeyQ', SPW: 'KeyW', SPE: 'KeyE',
+};
+const CODEMAP = {};
+for (const a in KEYMAP) CODEMAP[KEYMAP[a]] = a;
+// 스크롤 방지 대상
+const PREVENT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+
+// 일반기 프레임 데이터 (KAI · CPU 공용 단일 테이블)
+// box: 캐릭터 로컬 좌표 (x: 전방, y: 지면/발 기준 높이)
+const NORMALS = {
+  sLP: { height: 'HIGH', startup: 4, active: 3, endlag: 7, dmg: 6, hstun: 12, bstun: 8, box: { x: 22, y: 140, w: 52, h: 20 }, limb: 'arm', str: 0 },
+  sMP: { height: 'HIGH', startup: 6, active: 4, endlag: 12, dmg: 11, hstun: 16, bstun: 12, box: { x: 22, y: 138, w: 62, h: 24 }, limb: 'arm', str: 1 },
+  sHP: { height: 'HIGH', startup: 8, active: 4, endlag: 18, dmg: 17, hstun: 20, bstun: 15, box: { x: 22, y: 134, w: 72, h: 28 }, limb: 'arm', str: 2 },
+  sLK: { height: 'MID', startup: 5, active: 3, endlag: 9, dmg: 7, hstun: 12, bstun: 8, box: { x: 22, y: 60, w: 62, h: 24 }, limb: 'leg', str: 0 },
+  sMK: { height: 'MID', startup: 7, active: 4, endlag: 14, dmg: 12, hstun: 16, bstun: 12, box: { x: 22, y: 88, w: 70, h: 26 }, limb: 'leg', str: 1 },
+  sHK: { height: 'MID', startup: 10, active: 5, endlag: 20, dmg: 18, hstun: 22, bstun: 16, box: { x: 22, y: 96, w: 82, h: 30 }, limb: 'leg', str: 2 },
+  cLP: { height: 'MID', startup: 4, active: 3, endlag: 7, dmg: 5, hstun: 11, bstun: 7, box: { x: 22, y: 62, w: 50, h: 20 }, limb: 'arm', str: 0, crouch: true },
+  cMP: { height: 'MID', startup: 6, active: 4, endlag: 11, dmg: 9, hstun: 14, bstun: 10, box: { x: 22, y: 58, w: 60, h: 22 }, limb: 'arm', str: 1, crouch: true },
+  cHP: { height: 'MID', startup: 7, active: 5, endlag: 18, dmg: 15, hstun: 20, bstun: 14, box: { x: 6, y: 90, w: 48, h: 110 }, limb: 'arm', str: 2, crouch: true },
+  cLK: { height: 'LOW', startup: 5, active: 3, endlag: 8, dmg: 6, hstun: 12, bstun: 8, box: { x: 22, y: 0, w: 62, h: 22 }, limb: 'leg', str: 0, crouch: true },
+  cMK: { height: 'LOW', startup: 7, active: 4, endlag: 13, dmg: 10, hstun: 15, bstun: 11, box: { x: 22, y: 0, w: 78, h: 22 }, limb: 'leg', str: 1, crouch: true },
+  cHK: { height: 'LOW', startup: 9, active: 5, endlag: 22, dmg: 15, hstun: 0, bstun: 15, box: { x: 22, y: 0, w: 92, h: 24 }, limb: 'leg', str: 2, crouch: true, kd: true },
+  jLP: { height: 'OVERHEAD', startup: 4, dmg: 8, hstun: 16, bstun: 12, box: { x: 8, y: 20, w: 52, h: 40 }, limb: 'arm', str: 0 },
+  jMP: { height: 'OVERHEAD', startup: 5, dmg: 12, hstun: 18, bstun: 12, box: { x: 8, y: 20, w: 56, h: 40 }, limb: 'arm', str: 1 },
+  jHP: { height: 'OVERHEAD', startup: 6, dmg: 16, hstun: 20, bstun: 12, box: { x: 8, y: 16, w: 60, h: 44 }, limb: 'arm', str: 2 },
+  jLK: { height: 'OVERHEAD', startup: 4, dmg: 9, hstun: 16, bstun: 12, box: { x: 10, y: 0, w: 56, h: 40 }, limb: 'leg', str: 0 },
+  jMK: { height: 'OVERHEAD', startup: 5, dmg: 13, hstun: 18, bstun: 12, box: { x: 10, y: 0, w: 60, h: 40 }, limb: 'leg', str: 1 },
+  jHK: { height: 'OVERHEAD', startup: 7, dmg: 17, hstun: 20, bstun: 12, box: { x: 10, y: -4, w: 66, h: 44 }, limb: 'leg', str: 2 },
+};
+
+// 필살기 (KAI — 커맨드 입력 + 원버튼 Q/W/E)
+const STD_SPECIALS = {
+  proj:   { type: 'proj', dmg: 34, speeds: [6, 7.5, 9], startup: 12, endlag: 30, y: 112, w: 44, h: 30, height: 'MID', kind: 'ki', hstun: 24, bstun: 18 },
+  rising: { type: 'rising', dmg: 36, vy: [13, 15, 17], vx: [1.5, 2.2, 3] },
+  whirl:  { type: 'whirl', dmg: 34, vx: [4, 5, 6] },
+};
+
+function fighterDef(o) {
+  return Object.assign({ hp: 100, spd: 1, dmgMult: 1, reach: 0, scale: 1, cmd: false, punchOnly: false, lagMult: 1, specials: {} }, o);
+}
+const KAI = fighterDef({ id: 'kai', name: 'KAI', cmd: true, specials: STD_SPECIALS, desc: '흰 도복의 젊은 무도가',
+  look: { gi: '#f2f2f2', pants: '#f2f2f2', sleeves: true, belt: '#222', skin: '#e8b48a', hair: '#2a1a10', hairStyle: 'spiky', band: '#d42020' } });
+
+const CPUS = {
+  TESSAI: fighterDef({ id: 'tessai', name: 'TESSAI', desc: '산사의 승려 권법가',
+    look: { gi: '#8a4a1c', pants: '#6a3814', sleeves: true, belt: '#d8a030', skin: '#d9a070', hairStyle: 'bald', extra: 'beads' },
+    specials: { proj: { type: 'proj', dmg: 22, speeds: [5, 5, 5], startup: 14, endlag: 28, y: 108, w: 36, h: 36, height: 'MID', kind: 'orb', hstun: 22, bstun: 16 },
+      rising: { type: 'rising', dmg: 24, vy: [14, 14, 14], vx: [1.5, 1.5, 1.5] } } }),
+  KAGERO: fighterDef({ id: 'kagero', name: 'KAGERO', desc: '그림자 닌자 · 표창', spd: 1.25,
+    look: { gi: '#2a2a3a', pants: '#2a2a3a', sleeves: true, belt: '#5a1f6e', skin: '#e0b090', hairStyle: 'mask', band: '#5a1f6e' },
+    specials: { proj: { type: 'proj', dmg: 14, speeds: [10, 11, 12], startup: 8, endlag: 18, y: 130, w: 24, h: 24, height: 'MID', kind: 'star', hstun: 16, bstun: 12 } } }),
+  BRICK: fighterDef({ id: 'brick', name: 'BRICK', desc: '뒷골목 킥복서',
+    look: { bare: true, pants: '#2050c0', skin: '#e8b080', hair: '#b8860b', hairStyle: 'short', gloves: '#c02020' },
+    specials: { whirl: { type: 'whirl', dmg: 24, vx: [4.5, 4.5, 4.5] },
+      rush: { type: 'rush', dmg: 18, vx: 7, startup: 7, dur: 12, endlag: 18, y: 60, h: 60, height: 'MID', pose: 'knee' } } }),
+  DUKE: fighterDef({ id: 'duke', name: 'DUKE', desc: '헤비급 복서 · 펀치 전용', punchOnly: true, dmgMult: 1.1,
+    look: { bare: true, legsSkin: true, pants: '#1a40a0', skin: '#7a4a2a', hair: '#111', hairStyle: 'short', gloves: '#d01818' },
+    specials: { rush: { type: 'rush', dmg: 24, vx: 8, startup: 8, dur: 14, endlag: 22, y: 128, h: 40, height: 'HIGH', pose: 'punch' } } }),
+  ROOK: fighterDef({ id: 'rook', name: 'ROOK', desc: '펍 파이터 · 박치기',
+    look: { gi: '#5a3a20', pants: '#3a3a5a', sleeves: false, vest: true, skin: '#f0c0a0', hair: '#2ec040', hairStyle: 'mohawk' },
+    specials: { rush: { type: 'rush', dmg: 26, vx: 7, startup: 10, dur: 16, endlag: 24, y: 120, h: 60, height: 'MID', pose: 'head', kd: true } } }),
+  FINCH: fighterDef({ id: 'finch', name: 'FINCH', desc: '봉술을 쓰는 신사', reach: 35,
+    look: { gi: '#30364a', pants: '#30364a', sleeves: true, belt: null, tie: '#b02030', skin: '#f0c8a8', hair: '#6a4a2a', hairStyle: 'hat', extra: 'staff' },
+    specials: { rush: { type: 'rush', dmg: 20, vx: 6, startup: 9, dur: 12, endlag: 20, y: 110, h: 30, height: 'MID', pose: 'staff', reachX: 60 } } }),
+  WEI: fighterDef({ id: 'wei', name: 'WEI', desc: '권법가',
+    look: { gi: '#2a6a3a', pants: '#151515', sleeves: false, belt: '#e0c040', skin: '#eac096', hair: '#111', hairStyle: 'short' },
+    specials: { rising: { type: 'rising', dmg: 26, vy: [15, 15, 15], vx: [2, 2, 2] }, whirl: { type: 'whirl', dmg: 22, vx: [5, 5, 5] } } }),
+  SHEN: fighterDef({ id: 'shen', name: 'SHEN', desc: '노권사 · 빠른 연타', spd: 1.15, lagMult: 0.8,
+    look: { gi: '#d8c898', pants: '#6a5a3a', sleeves: true, belt: '#8a2020', skin: '#e0b48a', hair: '#dddddd', hairStyle: 'short', extra: 'beard' },
+    specials: { rush: { type: 'rush', dmg: 20, vx: 6, startup: 5, dur: 14, endlag: 14, y: 110, h: 60, height: 'MID', pose: 'punch' } } }),
+  KRIT: fighterDef({ id: 'krit', name: 'KRIT', desc: '무에타이 신예', spd: 1.2,
+    look: { bare: true, legsSkin: true, pants: '#1a6ad0', skin: '#b07848', hair: '#111', hairStyle: 'short', band: '#e0c020', extra: 'armband' },
+    specials: { rising: { type: 'rising', dmg: 26, vy: [14, 14, 14], vx: [3, 3, 3] },
+      rush: { type: 'rush', dmg: 22, vx: 8, startup: 6, dur: 12, endlag: 18, y: 80, h: 60, height: 'MID', pose: 'knee', kd: true } } }),
+  VARUN: fighterDef({ id: 'varun', name: 'VARUN', desc: '무에타이의 왕', scale: 1.15, hp: 120, dmgMult: 1.15,
+    look: { bare: true, legsSkin: true, pants: '#c8a020', skin: '#8a5a30', hair: '#111', hairStyle: 'long', band: '#a01010', extra: 'armband' },
+    specials: { proj: { type: 'proj', dmg: 26, speeds: [7, 7, 7], startup: 12, endlag: 26, y: 138, w: 44, h: 30, height: 'HIGH', kind: 'tiger', hstun: 22, bstun: 16 },
+      proj2: { type: 'proj', dmg: 26, speeds: [6, 6, 6], startup: 12, endlag: 26, y: 8, w: 44, h: 28, height: 'LOW', kind: 'tiger', hstun: 22, bstun: 16 },
+      rising: { type: 'rising', dmg: 30, vy: [15, 15, 15], vx: [2, 2, 2] } } }),
+};
+
+const COUNTRIES = {
+  japan: { name: 'JAPAN', fighters: [CPUS.TESSAI, CPUS.KAGERO] },
+  usa:   { name: 'USA', fighters: [CPUS.BRICK, CPUS.DUKE] },
+  uk:    { name: 'ENGLAND', fighters: [CPUS.ROOK, CPUS.FINCH] },
+  china: { name: 'CHINA', fighters: [CPUS.WEI, CPUS.SHEN] },
+  thai:  { name: 'THAILAND', fighters: [CPUS.KRIT, CPUS.VARUN] },
+};
+const ORDER = ['japan', 'usa', 'uk', 'china', 'thai'];
+
+// =====================================================================
+// 2. AUDIO (Web Audio 합성)
+// =====================================================================
+const Sfx = {
+  ctx: null, master: null, echo: null, on: true, noiseBuf: null,
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    try {
+      const c = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.master = c.createGain(); this.master.gain.value = 0.45; this.master.connect(c.destination);
+      // 딜레이 피드백 (리버브 대체)
+      this.echo = c.createGain();
+      const d = c.createDelay(1); d.delayTime.value = 0.18;
+      const fb = c.createGain(); fb.gain.value = 0.45;
+      this.echo.connect(d); d.connect(fb); fb.connect(d); d.connect(this.master);
+      const len = c.sampleRate;
+      this.noiseBuf = c.createBuffer(1, len, c.sampleRate);
+      const ch = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    } catch (e) { this.ctx = null; }
+  },
+  ok() { return this.ctx && this.on; },
+  osc(type, f1, f2, dur, vol, delay = 0, echo = false) {
+    if (!this.ok()) return null;
+    const c = this.ctx, t = c.currentTime + delay;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f1, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(1, f2), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(this.master); if (echo) g.connect(this.echo);
+    o.start(t); o.stop(t + dur + 0.05);
+    return o;
+  },
+  noise(dur, vol, ftype, f1, f2, delay = 0, lfoHz = 0) {
+    if (!this.ok()) return;
+    const c = this.ctx, t = c.currentTime + delay;
+    const s = c.createBufferSource(); s.buffer = this.noiseBuf;
+    const f = c.createBiquadFilter(); f.type = ftype;
+    f.frequency.setValueAtTime(f1, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g);
+    if (lfoHz) {
+      const am = c.createGain(); am.gain.value = 0.5;
+      const lfo = c.createOscillator(); lfo.frequency.value = lfoHz;
+      const lg = c.createGain(); lg.gain.value = 0.5;
+      lfo.connect(lg); lg.connect(am.gain);
+      g.connect(am); am.connect(this.master);
+      lfo.start(t); lfo.stop(t + dur + 0.05);
+    } else g.connect(this.master);
+    s.start(t); s.stop(t + dur + 0.05);
+  },
+  guard() { this.osc('square', 800, 400, 0.06, 0.12); this.noise(0.06, 0.25, 'highpass', 3000, 2500); },
+  hitL() { this.noise(0.08, 0.5, 'lowpass', 2200, 500); },
+  hitH() { this.noise(0.15, 0.55, 'lowpass', 1600, 250); this.osc('sine', 120, 40, 0.15, 0.7); },
+  ki() {
+    const o = this.osc('sawtooth', 300, 900, 0.4, 0.14);
+    if (o) { const c = this.ctx, l = c.createOscillator(), g = c.createGain(); l.frequency.value = 18; g.gain.value = 40; l.connect(g); g.connect(o.frequency); l.start(); l.stop(c.currentTime + 0.45); }
+  },
+  rise() { this.osc('square', 200, 1200, 0.3, 0.1); this.noise(0.3, 0.25, 'bandpass', 800, 3000); },
+  whirl() { this.noise(0.42, 0.45, 'bandpass', 1200, 900, 0, 14); },
+  shoot() { this.osc('triangle', 900, 300, 0.12, 0.15); },
+  ko() { this.osc('sine', 320, 40, 1.3, 0.55, 0, true); this.noise(0.5, 0.3, 'lowpass', 900, 80, 0); },
+  thud() { this.osc('sine', 90, 30, 0.2, 0.5); this.noise(0.15, 0.3, 'lowpass', 400, 100); },
+  beep(f = 880, d = 0.08, delay = 0) { this.osc('square', f, f, d, 0.1, delay); },
+  call() { this.beep(660, 0.09); this.beep(880, 0.09, 0.11); this.beep(1320, 0.18, 0.22); },
+  select() { this.beep(1000, 0.05); },
+};
+
+// =====================================================================
+// 3. INPUT
+// =====================================================================
+let frameNo = 0;
+let debug = false;
+const Input = {
+  keys: new Set(), mode: 'keydown', events: [],
+  menu: [],   // 메뉴용: 'u','d','l','r','b'
+  process() {
+    this.menu = [];
+    for (const ev of this.events) {
+      if (ev.code === 'Enter') { if (ev.down) this.menu.push('b'); continue; }
+      const a = CODEMAP[ev.code]; if (!a) continue;
+      const isBtn = ALL_BTNS.includes(a);
+      if (ev.down) {
+        if (isBtn) { this.menu.push('b'); if (this.mode === 'keydown') playerPad.pushBtn(a); }
+        else this.menu.push({ up: 'u', down: 'd', left: 'l', right: 'r' }[a]);
+      } else if (isBtn && this.mode === 'negedge') playerPad.pushBtn(a);
+    }
+    this.events = [];
+  },
+};
+window.addEventListener('keydown', e => {
+  Sfx.init();
+  if (e.code === 'F1') { e.preventDefault(); toggleDebug(); return; }
+  if (PREVENT.has(e.code) || e.code === 'Enter') e.preventDefault();
+  if (e.repeat) return;
+  Input.keys.add(e.code);
+  Input.events.push({ code: e.code, down: true });
+});
+window.addEventListener('keyup', e => {
+  if (PREVENT.has(e.code)) e.preventDefault();
+  Input.keys.delete(e.code);
+  Input.events.push({ code: e.code, down: false });
+});
+window.addEventListener('blur', () => Input.keys.clear());
+window.addEventListener('mousedown', () => Sfx.init());
+
+class Pad {
+  // p: 0 = 키보드(플레이어), -1 = CPU(AI가 held/buf/special을 직접 씀)
+  constructor(p) { this.p = p; this.held = { u: 0, d: 0, l: 0, r: 0 }; this.buf = []; this.hist = []; this.special = null; this.locked = false; }
+  pushBtn(b) { this.buf.push({ b, f: frameNo }); if (this.buf.length > 16) this.buf.shift(); }
+  readKeys() {
+    const k = KEYMAP, K = Input.keys;
+    const h = { u: K.has(k.up), d: K.has(k.down), l: K.has(k.left), r: K.has(k.right) };
+    if (h.l && h.r) h.l = h.r = false;
+    if (h.u && h.d) h.u = false;
+    this.held = h;
+  }
+  tick(facing) {
+    if (this.p >= 0) this.readKeys();
+    if (this.locked) { this.held = { u: 0, d: 0, l: 0, r: 0 }; this.buf = []; this.special = null; }
+    this.buf = this.buf.filter(x => frameNo - x.f <= BUF_FRAMES);
+    this.hist.push(this.numpad(facing));
+    if (this.hist.length > HIST_LEN) this.hist.shift();
+  }
+  numpad(facing) {
+    const h = this.held, fwd = facing > 0 ? h.r : h.l, back = facing > 0 ? h.l : h.r;
+    if (h.d) return fwd ? 3 : back ? 1 : 2;
+    if (h.u) return fwd ? 9 : back ? 7 : 8;
+    return fwd ? 6 : back ? 4 : 5;
+  }
+  consume() { const x = this.buf.shift(); return x ? x.b : null; }
+  clear() { this.buf = []; this.hist = []; this.special = null; }
+}
+const playerPad = new Pad(0);
+
+// =====================================================================
+// 4. COMMANDS — 넘패드 이력 기반
+// 반환: 마지막 단계 run의 끝 인덱스 (실패 시 -1)
+// =====================================================================
+function matchCmd(hist, seq) {
+  let i = hist.length - 1, si = seq.length - 1, last = -1, endIdx = -1;
+  while (i >= 0 && si >= 0) {
+    if (hist[i] === seq[si]) {
+      const runEnd = i;
+      while (i > 0 && hist[i - 1] === seq[si]) i--;
+      if (si === seq.length - 1) { if (hist.length - 1 - runEnd > 8) return -1; endIdx = runEnd; }
+      else if (last - runEnd > 10) return -1;
+      last = i; si--;
+    }
+    i--;
+  }
+  return si < 0 ? endIdx : -1;
+}
+
+// =====================================================================
+// 5. FIGHTER
+// =====================================================================
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, k) => a + (b - a) * k;
+const overlap = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = arr => arr[(Math.random() * arr.length) | 0];
+
+class Fighter {
+  constructor(def, pad, side) { this.def = def; this.pad = pad; this.side = side; this.m = null; this.reset(side ? 660 : 300, side ? -1 : 1); }
+  reset(x, facing) {
+    Object.assign(this, { x, y: 0, vx: 0, vy: 0, pushVx: 0, hp: this.def.hp, dispHp: this.def.hp, state: 'idle', sf: 0,
+      move: null, mframe: 0, phase: '', facing, hitThis: false, stun: 0, invuln: 0, crouchBlock: false, ko: false,
+      walkT: 0, guarding: false, downT: 0 });
+  }
+  get maxHp() { return this.def.hp; }
+  projCount() { return this.m ? this.m.projs.filter(p => p.owner === this && !p.dead).length : 0; }
+  actionable() { return (this.state === 'idle' || this.state === 'walk' || this.state === 'crouch') && this.y === 0; }
+
+  update(opp) {
+    const p = this.pad, h = p.held;
+    if (this.invuln > 0) this.invuln--;
+    if (this.actionable()) this.facing = opp.x >= this.x ? 1 : -1;
+    const fwd = this.facing > 0 ? h.r : h.l, back = this.facing > 0 ? h.l : h.r;
+    this.guarding = false;
+
+    switch (this.state) {
+      case 'idle': case 'walk': case 'crouch': {
+        if (this.tryAction()) break;
+        if (h.u) {
+          this.state = 'jump'; this.vy = JUMP_VY; this.move = null;
+          this.vx = fwd ? JUMP_VX * this.facing : back ? -JUMP_VX * this.facing : 0;
+          break;
+        }
+        const awayHeld = opp.x > this.x ? h.l : h.r;
+        const threat = opp.state === 'attack' || (opp.state === 'jump' && opp.move) || this.m.projs.some(q => q.owner === opp);
+        this.guarding = awayHeld && threat;
+        if (h.d) { this.state = 'crouch'; this.vx = 0; }
+        else if (fwd) { this.state = 'walk'; this.vx = WALK_F * this.facing * this.def.spd; }
+        else if (back) { this.state = 'walk'; this.vx = -WALK_B * this.facing * this.def.spd; }
+        else { this.state = 'idle'; this.vx = 0; }
+        if (this.state === 'walk') this.walkT += 0.25;
+        this.x += this.vx;
+        break;
+      }
+      case 'jump': {
+        if (!this.move) this.tryAir();
+        if (this.move) { this.mframe++; this.phase = this.mframe < this.move.startup ? 's' : 'a'; }
+        this.x += this.vx; this.y += this.vy; this.vy -= GRAV;
+        if (this.y <= 0) { this.y = 0; this.vx = 0; this.vy = 0; this.move = null; this.state = 'land'; this.sf = 3; }
+        break;
+      }
+      case 'land': if (--this.sf <= 0) this.state = 'idle'; break;
+      case 'attack': this.updateMove(); break;
+      case 'hitstun': case 'blockstun':
+        this.x += this.vx; this.vx *= 0.82;
+        if (--this.stun <= 0) { this.state = this.state === 'blockstun' && this.crouchBlock && h.d ? 'crouch' : 'idle'; this.vx = 0; }
+        break;
+      case 'down':
+        this.downT++;
+        this.x += this.vx; this.y += this.vy; this.vy -= GRAV;
+        if (this.y <= 0) { this.y = 0; this.vx = 0; this.vy = 0; this.state = this.ko ? 'ko' : 'lying'; this.sf = 0; Sfx.thud(); this.m.shake = Math.max(this.m.shake, 5); }
+        break;
+      case 'lying': if (++this.sf >= 36) { this.state = 'getup'; this.sf = 0; } break;
+      case 'getup': if (++this.sf >= 14) { this.state = 'idle'; this.invuln = 6; } break;
+      case 'ko': case 'win': this.vx = 0; break;
+    }
+    this.x += this.pushVx; this.pushVx *= 0.75; if (Math.abs(this.pushVx) < 0.1) this.pushVx = 0;
+    this.x = clamp(this.x, XMIN, XMAX);
+    this.dispHp = this.dispHp > this.hp ? Math.max(this.hp, this.dispHp - 0.6) : this.hp;
+  }
+
+  tryAction() {
+    const p = this.pad;
+    if (p.special) { const s = p.special; p.special = null; if (this.startSpecial(s.name, s.str)) return true; }
+    const b = p.consume(); if (!b) return false;
+    // 원버튼 보조키: 커맨드와 동일 성능, 강도 중(M) 고정, 불발 시 아무 행동 안 함
+    if (SP_BTNS[b]) return this.startSpecial(SP_BTNS[b], 1);
+    const str = 'LMH'.indexOf(b[0]), isP = b[1] === 'P';
+    if (this.def.cmd) {
+      const hist = p.hist;
+      if (isP) {
+        const r = matchCmd(hist, [6, 2, 3]);
+        // 천승권 우선 — 단, 마지막 3 이후 다시 6(앞)으로 끝냈다면 기공탄 의도로 판단
+        if (r >= 0 && !hist.slice(r + 1).includes(6) && this.startSpecial('rising', str)) return true;
+        if (matchCmd(hist, [2, 3, 6]) >= 0 && this.startSpecial('proj', str)) return true;
+        if (r >= 0 && this.startSpecial('rising', str)) return true;
+      } else if (matchCmd(hist, [2, 1, 4]) >= 0 && this.startSpecial('whirl', str)) return true;
+    }
+    if (this.def.punchOnly && !isP) return false;
+    return this.startNormal((p.held.d ? 'c' : 's') + b);
+  }
+  tryAir() {
+    const b = this.pad.consume(); if (!b) return;
+    if (SP_BTNS[b]) return; // 필살기는 지상 전용
+    if (this.def.punchOnly && b[1] === 'K') return;
+    const mv = NORMALS['j' + b];
+    this.move = Object.assign({ kind: 'jump', key: 'j' + b }, mv); this.mframe = 0; this.phase = 's'; this.hitThis = false;
+  }
+  startNormal(key) {
+    const mv = NORMALS[key];
+    this.move = Object.assign({ kind: 'normal', key }, mv);
+    this.move.endlag = Math.round(mv.endlag * this.def.lagMult);
+    this.state = 'attack'; this.mframe = 0; this.phase = 's'; this.hitThis = false; this.vx = 0;
+    return true;
+  }
+  startSpecial(name, str) {
+    const s = this.def.specials[name]; if (!s) return false;
+    if (s.type === 'proj' && this.projCount() > 0) return false;
+    this.move = { kind: s.type, spec: s, str: Math.max(0, str), name, landed: 0, special: true };
+    this.state = 'attack'; this.mframe = 0; this.phase = 's'; this.hitThis = false; this.vx = 0; this.vy = 0;
+    if (s.type === 'rush') Sfx.rise();
+    return true;
+  }
+  endAttack() {
+    this.move = null; this.phase = ''; this.vx = 0; this.vy = 0; this.y = 0;
+    this.state = this.pad.held.d ? 'crouch' : 'idle';
+  }
+  airPhys() {
+    this.x += this.vx; this.y += this.vy; this.vy -= GRAV;
+    if (this.y <= 0) { this.y = 0; return true; }
+    return false;
+  }
+  updateMove() {
+    const m = this.move, f = ++this.mframe, s = m.spec;
+    switch (m.kind) {
+      case 'normal': {
+        const tot = m.startup + m.active + m.endlag;
+        this.phase = f <= m.startup ? 's' : f <= m.startup + m.active ? 'a' : 'e';
+        if (f >= tot) this.endAttack();
+        break;
+      }
+      case 'proj': {
+        this.phase = f < s.startup ? 's' : 'e';
+        if (f === s.startup) {
+          const sp = s.speeds[m.str] || s.speeds[0];
+          this.m.projs.push({ owner: this, x: this.x + this.facing * 52, y: s.y, w: s.w, h: s.h, vx: sp * this.facing, kind: s.kind, t: 0, dead: false,
+            info: { dmg: s.dmg, height: s.height, hstun: s.hstun, bstun: s.bstun, str: 2, special: true } });
+          s.kind === 'star' ? Sfx.shoot() : Sfx.ki();
+        }
+        if (f >= s.startup + s.endlag) this.endAttack();
+        break;
+      }
+      case 'rising': {
+        if (f === 3) { this.vy = s.vy[m.str]; this.vx = this.facing * s.vx[m.str]; Sfx.rise(); }
+        this.phase = f < 3 ? 's' : f <= 14 ? 'a' : 'e';
+        if (f >= 3 && !m.landed) { if (this.airPhys() && f > 4) { m.landed = f; this.vx = 0; this.vy = 0; } }
+        if (m.landed && f >= m.landed + 20) this.endAttack();
+        break;
+      }
+      case 'whirl': {
+        const st = 8, act = 24;
+        if (f === st) { Sfx.whirl(); }
+        if (f < st) this.phase = 's';
+        else if (f < st + act) { this.phase = 'a'; this.y = 30; this.x += this.facing * s.vx[m.str]; }
+        else if (!m.landed) { this.phase = 'e'; this.vx = 0; if (this.airPhys()) m.landed = f; }
+        if (m.landed && f >= m.landed + 14) this.endAttack();
+        break;
+      }
+      case 'rush': {
+        if (f <= s.startup) this.phase = 's';
+        else if (f <= s.startup + s.dur) { this.phase = 'a'; if (!this.hitThis) this.x += this.facing * s.vx; }
+        else this.phase = 'e';
+        if (f >= s.startup + s.dur + s.endlag) this.endAttack();
+        break;
+      }
+    }
+  }
+  worldBox(b) {
+    const x1 = this.facing === 1 ? this.x + b.x : this.x - b.x - b.w;
+    return { x1, x2: x1 + b.w, y1: this.y + b.y, y2: this.y + b.y + b.h };
+  }
+  isCrouching() {
+    const s = this.state, m = this.move;
+    return s === 'crouch' || (s === 'attack' && m && m.kind === 'normal' && m.crouch) || (s === 'blockstun' && this.crouchBlock);
+  }
+  getHurt() {
+    const s = this.state, m = this.move;
+    if (this.invuln > 0 || s === 'down' || s === 'lying' || s === 'getup' || s === 'ko') return [];
+    if (s === 'attack' && m.kind === 'rising' && this.mframe <= 8) return [];
+    let boxes;
+    if (this.y > 0 || s === 'jump') boxes = [{ x: -26, y: 20, w: 52, h: 140 }];
+    else if (this.isCrouching()) boxes = [{ x: -32, y: 0, w: 64, h: 110 }];
+    else boxes = [{ x: -28, y: 0, w: 56, h: 170 }, { x: -18, y: 170, w: 36, h: 30 }];
+    if (m && (m.kind === 'normal' || m.kind === 'jump') && (this.phase === 'a' || this.phase === 'e')) {
+      const b = m.box; boxes.push({ x: b.x, y: b.y, w: Math.round((b.w + this.def.reach) * 0.75), h: b.h });
+    }
+    return boxes.map(b => this.worldBox(b));
+  }
+  getHitbox() {
+    const m = this.move;
+    if (!m || this.hitThis || this.phase !== 'a') return null;
+    if (this.state !== 'attack' && this.state !== 'jump') return null;
+    const dm = this.def.dmgMult;
+    if (m.kind === 'normal' || m.kind === 'jump') {
+      const b = m.box;
+      return { box: this.worldBox({ x: b.x, y: b.y, w: b.w + this.def.reach, h: b.h }), dmg: Math.round(m.dmg * dm), height: m.height,
+        hstun: m.hstun, bstun: m.bstun, kd: !!m.kd, str: m.str, special: false };
+    }
+    const s = m.spec;
+    if (m.kind === 'rising') return { box: this.worldBox({ x: 0, y: 60, w: 52, h: 130 }), dmg: s.dmg, height: 'MID', hstun: 0, bstun: 18, kd: true, str: 2, special: true };
+    if (m.kind === 'whirl') return { box: this.worldBox({ x: -55, y: 100, w: 110, h: 45 }), dmg: s.dmg, height: 'HIGH', hstun: 0, bstun: 16, kd: true, str: 2, special: true };
+    if (m.kind === 'rush') return { box: this.worldBox({ x: 10, y: s.y, w: 55 + (s.reachX || 0), h: s.h }), dmg: s.dmg, height: s.height,
+      hstun: 22, bstun: 16, kd: !!s.kd, str: 2, special: true };
+    return null;
+  }
+  knockdown(dir) {
+    this.state = 'down'; this.vy = 7; this.vx = dir * 3.5; this.y = Math.max(this.y, 1); this.move = null; this.downT = 0; this.phase = '';
+    if (this.hp <= 0) this.ko = true;
+  }
+}
+
+// =====================================================================
+// 6. AI
+// =====================================================================
+class AI {
+  constructor(f, level) { this.f = f; this.level = level; this.t = 30; this.react = Math.max(5, 20 - level * 1.6); }
+  think(opp, match) {
+    const f = this.f, p = f.pad, sp = f.def.specials, lv = this.level / 9;
+    const dist = Math.abs(opp.x - f.x);
+    // 점프 중 하강하며 공격
+    if (f.state === 'jump' && !f.move && f.vy < 2 && dist < 140) p.pushBtn(f.def.punchOnly ? 'HP' : pick(['HK', 'HP', 'MK']));
+    if (this.t > 0) { this.t--; return; }
+    this.t = (this.react + rnd(0, 6)) | 0;
+    const h = { u: 0, d: 0, l: 0, r: 0 };
+    const toward = opp.x > f.x ? 'r' : 'l', away = toward === 'r' ? 'l' : 'r';
+    const r = Math.random();
+    const projNames = ['proj', 'proj2'].filter(n => sp[n]);
+    const fireProj = () => { p.special = { name: pick(projNames), str: (Math.random() * 3) | 0 }; };
+    const canProj = projNames.length && f.projCount() === 0;
+
+    const proj = match.projs.find(q => q.owner !== f && !q.dead && Math.sign(q.vx) === Math.sign(f.x - q.x) && Math.abs(q.x - f.x) < 300);
+    if (proj) {
+      if (r < 0.3 + lv * 0.25 && proj.info.height !== 'HIGH') { h.u = 1; h[toward] = 1; }
+      else if (proj.info.height === 'HIGH' && r < 0.6) { h.d = 1; }
+      else if (r < 0.85) { h[away] = 1; if (proj.info.height === 'LOW') h.d = 1; }
+      else if (canProj) fireProj();
+      p.held = h; this.t = Math.min(this.t, 8); return;
+    }
+    if (opp.y > 20 && dist < 220 && opp.state !== 'down') {
+      if (r < 0.25 + lv * 0.5) { if (sp.rising) p.special = { name: 'rising', str: 2 }; else { h.d = 1; p.pushBtn('HP'); } }
+      else h[away] = 1;
+      p.held = h; this.t = Math.min(this.t, 10); return;
+    }
+    if (opp.state === 'attack' && dist < 200 && r < 0.2 + lv * 0.5) {
+      h[away] = 1; if (opp.move && opp.move.height === 'LOW') h.d = 1;
+      p.held = h; return;
+    }
+    if (dist > 300) {
+      if (canProj && r < 0.35) fireProj(); else h[toward] = 1;
+    } else if (dist > 130) {
+      if (r < 0.35) h[toward] = 1;
+      else if (r < 0.5) { h.u = 1; h[toward] = 1; }
+      else if (r < 0.64 && canProj) fireProj();
+      else if (r < 0.78 && (sp.rush || sp.whirl)) p.special = { name: sp.rush && (!sp.whirl || Math.random() < 0.5) ? 'rush' : 'whirl', str: 1 };
+      else if (r < 0.9) h[away] = 1;
+    } else {
+      if (r < 0.55) { const b = pick(f.def.punchOnly ? ['LP', 'MP', 'HP'] : BTNS); if (Math.random() < 0.4) h.d = 1; p.pushBtn(b); }
+      else if (r < 0.63 && sp.rising) p.special = { name: 'rising', str: 1 };
+      else if (r < 0.7 && sp.rush) p.special = { name: 'rush', str: 1 };
+      else if (r < 0.85) { h[away] = 1; if (Math.random() < 0.5) h.d = 1; }
+      else if (r < 0.92) h[away] = 1;
+    }
+    p.held = h;
+  }
+}
+
+// =====================================================================
+// 7. MATCH (라운드 / 충돌 / 연출)
+// =====================================================================
+class Match {
+  constructor(o) {
+    // o: { type, slots:[{def, isCPU, level}, ...], stage, onEnd }
+    // slots[0] = 1P 플레이어(키보드), slots[1] = 항상 CPU
+    Object.assign(this, o);
+    this.humanSide = 0;
+    this.pads = o.slots.map(s => s.isCPU ? new Pad(-1) : playerPad);
+    this.f = o.slots.map((s, i) => new Fighter(s.def, this.pads[i], i));
+    this.f.forEach(x => x.m = this);
+    this.ai = o.slots.map((s, i) => s.isCPU ? new AI(this.f[i], s.level) : null);
+    this.wins = [0, 0]; this.round = 1; this.over = false; this.sparks = [];
+    this.startRound();
+  }
+  startRound() {
+    this.f[0].reset(300, 1); this.f[1].reset(660, -1);
+    this.projs = []; this.timer = 99; this.tt = 0; this.phase = 'intro'; this.pf = 0;
+    this.hitstop = 0; this.shake = 0; this.shakeAmp = 4; this.banner = ''; this.sub = ''; this.reason = '';
+    this.pads.forEach(p => p.clear());
+  }
+  update() {
+    this.pf++;
+    const lock = this.phase !== 'fight';
+    for (let i = 0; i < 2; i++) {
+      this.pads[i].locked = lock;
+      if (this.ai[i] && !lock) this.ai[i].think(this.f[1 - i], this);
+      this.pads[i].tick(this.f[i].facing);
+    }
+    if (this.phase === 'intro') {
+      if (this.pf === 1) Sfx.beep(520, 0.15);
+      if (this.pf === 55) Sfx.call();
+      this.banner = this.pf < 55 ? (this.round >= 3 && this.wins[0] === 1 && this.wins[1] === 1 ? 'FINAL ROUND' : 'ROUND ' + this.round) : 'FIGHT!';
+      if (this.pf >= 95) { this.phase = 'fight'; this.banner = ''; }
+    }
+    let step = true;
+    if (this.phase === 'end' && this.reason === 'KO' && this.pf < 50 && this.pf % 2) step = false; // KO 슬로우
+    if (this.hitstop > 0) { this.hitstop--; step = false; }
+    if (step) this.step();
+    this.sparks.forEach(s => { s.x += s.vx; s.y += s.vy; s.vy += 0.3; s.life--; });
+    this.sparks = this.sparks.filter(s => s.life > 0);
+    if (this.shake > 0) this.shake--;
+    if (this.phase === 'fight') {
+      const [a, b] = this.f;
+      if (a.hp <= 0 || b.hp <= 0) this.endRound('KO');
+      else if (this.timer <= 0) this.endRound('TIME');
+    } else if (this.phase === 'end') {
+      if (this.pf === 70) this.f.forEach((x, i) => { if (i === this.roundWinner && x.actionable()) x.state = 'win'; });
+      if (this.pf >= 180) this.nextRound();
+    }
+  }
+  step() {
+    const [a, b] = this.f;
+    a.update(b); b.update(a);
+    pushApart(a, b);
+    // 투사체
+    for (const p of this.projs) { p.x += p.vx; p.t++; if (p.x < -60 || p.x > W + 60) p.dead = true; }
+    const pbox = p => ({ x1: p.x - p.w / 2, x2: p.x + p.w / 2, y1: p.y, y2: p.y + p.h });
+    for (let i = 0; i < this.projs.length; i++) for (let j = i + 1; j < this.projs.length; j++) {
+      const p = this.projs[i], q = this.projs[j];
+      if (!p.dead && !q.dead && p.owner !== q.owner && overlap(pbox(p), pbox(q))) {
+        p.dead = q.dead = true; this.spark((p.x + q.x) / 2, GROUND - p.y - p.h / 2, '#9fd8ff', 14); Sfx.guard();
+      }
+    }
+    for (const p of this.projs) {
+      if (p.dead) continue;
+      const tgt = p.owner === a ? b : a, bx = pbox(p);
+      if (tgt.getHurt().some(r => overlap(r, bx))) { p.dead = true; this.applyHit(p.owner, tgt, p.info, p.vx > 0, true, bx); }
+    }
+    this.projs = this.projs.filter(p => !p.dead);
+    // 근접 판정 (동시 히트 허용)
+    const hA = a.getHitbox(), hB = b.getHitbox();
+    const hurtA = a.getHurt(), hurtB = b.getHurt();
+    const hitB = hA && hurtB.some(r => overlap(r, hA.box)), hitA = hB && hurtA.some(r => overlap(r, hB.box));
+    if (hitB) { a.hitThis = true; this.applyHit(a, b, hA, a.x < b.x || (a.x === b.x && a.facing > 0), false, hA.box); }
+    if (hitA) { b.hitThis = true; this.applyHit(b, a, hB, b.x < a.x || (a.x === b.x && b.facing > 0), false, hB.box); }
+    // 타이머
+    if (this.phase === 'fight') {
+      if (++this.tt >= 60) { this.tt = 0; this.timer--; if (this.timer <= 10 && this.timer > 0) Sfx.beep(1200, 0.06); }
+    }
+  }
+  applyHit(att, d, info, fromLeft, isProj, box) {
+    const h = d.pad.held, dir = fromLeft ? 1 : -1;
+    const holdingAway = fromLeft ? h.r : h.l;
+    const canBlock = (d.state === 'idle' || d.state === 'walk' || d.state === 'crouch' || d.state === 'blockstun') && d.y === 0;
+    const heightOK = h.d ? info.height !== 'OVERHEAD' : info.height !== 'LOW';
+    const sx = clamp(d.x - dir * 22, Math.max(box.x1, d.x - 40), Math.min(box.x2, d.x + 40));
+    const sy = GROUND - (box.y1 + box.y2) / 2;
+    if (canBlock && holdingAway && heightOK) {
+      const chip = Math.max(1, Math.ceil(info.dmg * 0.15));
+      d.hp = Math.max(0, d.hp - chip);
+      if (d.hp <= 0) { d.knockdown(dir); Sfx.ko(); }
+      else { d.state = 'blockstun'; d.stun = info.bstun; d.crouchBlock = !!h.d; d.vx = dir * 3.5; d.move = null; d.phase = ''; }
+      this.spark(sx, sy, '#5ab4ff', 8); Sfx.guard();
+    } else {
+      d.hp = Math.max(0, d.hp - info.dmg);
+      const wasAir = d.y > 0;
+      if (d.hp <= 0 || wasAir || info.kd) d.knockdown(dir);
+      else { d.state = 'hitstun'; d.stun = info.hstun; d.vx = dir * (3 + info.str * 1.2); d.move = null; d.phase = ''; }
+      this.spark(sx, sy, info.special ? '#ffd23a' : '#ffffff', info.special ? 22 : 12);
+      this.shake = info.special ? 8 : 6; this.shakeAmp = info.special ? 8 : 4;
+      if (d.hp <= 0) Sfx.ko(); else if (info.str === 0 && !info.special) Sfx.hitL(); else Sfx.hitH();
+    }
+    this.hitstop = HITSTOP;
+    if (!isProj && ((d.x <= XMIN + 4 && dir < 0) || (d.x >= XMAX - 4 && dir > 0))) att.pushVx = -dir * 4;
+  }
+  spark(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = rnd(2, 7);
+      this.sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1, life: (rnd(8, 18)) | 0, color: Math.random() < 0.3 ? '#fff' : color, size: (rnd(3, 7)) | 0 });
+    }
+  }
+  endRound(reason) {
+    this.phase = 'end'; this.pf = 0; this.reason = reason;
+    const [a, b] = this.f;
+    let w = -1;
+    if (a.hp !== b.hp) w = a.hp > b.hp ? 0 : 1;
+    this.banner = reason === 'KO' ? (a.hp <= 0 && b.hp <= 0 ? 'DOUBLE K.O.' : 'K.O.') : 'TIME OVER';
+    if (w >= 0) { this.wins[w]++; this.sub = this.f[w].def.name + ' WINS'; }
+    else if (this.round >= 4) {
+      if (this.type === 'arcade') { const c = 1 - this.humanSide; this.wins[c]++; w = c; this.sub = this.f[c].def.name + ' WINS'; }
+      else { this.wins[0]++; this.wins[1]++; this.sub = 'DRAW'; }
+    } else this.sub = 'DRAW';
+    this.roundWinner = w;
+    if (reason === 'TIME') Sfx.call();
+  }
+  nextRound() {
+    const [w0, w1] = this.wins;
+    if (w0 >= 2 || w1 >= 2) {
+      this.over = true;
+      const winner = w0 >= 2 && w1 >= 2 ? -1 : w0 >= 2 ? 0 : 1;
+      this.onEnd(winner);
+    } else { this.round++; this.startRound(); }
+  }
+}
+function pushApart(a, b) {
+  if (Math.abs(a.y - b.y) > 110) return;
+  if (a.state === 'ko' || b.state === 'ko' || a.state === 'lying' || b.state === 'lying') return;
+  const dx = b.x - a.x, ov = 2 * HALF - Math.abs(dx);
+  if (ov <= 0) return;
+  const s = dx === 0 ? a.facing : Math.sign(dx);
+  a.x = clamp(a.x - s * ov / 2, XMIN, XMAX); b.x = clamp(b.x + s * ov / 2, XMIN, XMAX);
+  if (Math.abs(b.x - a.x) < 2 * HALF) {
+    if (a.x === XMIN || a.x === XMAX) b.x = clamp(a.x + s * 2 * HALF, XMIN, XMAX);
+    else a.x = clamp(b.x - s * 2 * HALF, XMIN, XMAX);
+  }
+}
+
+// =====================================================================
+// 8. RENDER — 캐릭터 (도형 픽셀 스타일)
+// =====================================================================
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = clamp(Math.round(((n >> 16) & 255) * k), 0, 255), g = clamp(Math.round(((n >> 8) & 255) * k), 0, 255), b = clamp(Math.round((n & 255) * k), 0, 255);
+  return '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
+}
+function standPose(wp) {
+  const w = Math.sin(wp) * 10;
+  return { hip: -92, top: -168, head: -202,
+    legs: [[-8, -92, -14 + w * 0.5, -46, -18 + w, 0], [8, -92, 16 - w * 0.5, -46, 20 - w, 0]],
+    arms: [[-12, -158, 4, -128, 20, -142], [12, -158, 26, -130, 36, -150]] };
+}
+function crouchPose() {
+  return { hip: -50, top: -108, head: -138,
+    legs: [[-8, -50, -26, -34, -24, 0], [8, -50, 30, -38, 24, 0]],
+    arms: [[-12, -100, 4, -74, 20, -88], [12, -100, 28, -76, 36, -94]] };
+}
+function jumpPose() {
+  return { hip: -92, top: -168, head: -202,
+    legs: [[-8, -92, -2, -70, -20, -60], [8, -92, 26, -74, 10, -50]],
+    arms: [[-12, -158, 4, -128, 20, -142], [12, -158, 26, -130, 36, -150]] };
+}
+function getPose(f) {
+  const st = f.state, m = f.move;
+  if (st === 'down' || st === 'lying' || st === 'ko') {
+    const P = standPose(0);
+    P.arms = [[-12, -158, -30, -170, -44, -182], [12, -158, 0, -176, -10, -192]];
+    const k = st === 'down' ? Math.min(1, f.downT / 14) : 1;
+    P.rot = -k * Math.PI / 2; P.lift = 22 * k;
+    return P;
+  }
+  const crouchy = st === 'crouch' || st === 'land' || st === 'getup' || (st === 'blockstun' && f.crouchBlock) ||
+    (st === 'attack' && m && ((m.kind === 'normal' && m.crouch) || ((m.kind === 'rising' || m.kind === 'whirl') && f.phase === 's')));
+  const airy = st === 'jump' || (f.y > 0 && st !== 'attack' && st !== 'hitstun');
+  const P = crouchy ? crouchPose() : airy ? jumpPose() : standPose(st === 'walk' ? f.walkT : 0);
+  if (st === 'hitstun') { P.rot = -0.2; P.arms = [[-12, -158, -22, -140, -30, -162], [12, -158, 0, -138, -6, -160]]; }
+  else if (st === 'blockstun' || f.guarding) {
+    const y0 = crouchy ? -100 : -158;
+    P.arms = [[-12, y0, 12, y0 + 6, 26, y0 - 14], [12, y0, 24, y0 + 20, 30, y0 - 2]];
+  } else if (st === 'win') P.arms[1] = [12, -158, 18, -198, 16, -238];
+  else if (m && (st === 'attack' || st === 'jump')) attackPose(P, f, crouchy);
+  return P;
+}
+function attackPose(P, f, crouchy) {
+  const m = f.move;
+  if (m.kind === 'normal' || m.kind === 'jump') {
+    const b = m.box, tx = b.x + b.w + f.def.reach - 6, ty = -(b.y + b.h / 2);
+    let k = f.phase === 's' ? (f.mframe / m.startup) * 0.5 : f.phase === 'a' ? 1 : Math.max(0, 1 - (f.mframe - m.startup - m.active) / m.endlag);
+    if (m.limb === 'arm') {
+      const a = P.arms[1], fx = lerp(a[4], tx, k), fy = lerp(a[5], m.key === 'cHP' ? -196 : ty, k);
+      P.arms[1] = [a[0], a[1], (a[0] + fx) / 2, (a[1] + fy) / 2 + 6, fx, fy];
+    } else {
+      const l = P.legs[1], fx = lerp(l[4], tx, k), fy = lerp(l[5], ty, k);
+      P.legs[1] = [l[0], l[1], (l[0] + fx) / 2, (l[1] + fy) / 2 - 8 * k, fx, fy];
+    }
+    return;
+  }
+  const s = m.spec;
+  if (m.kind === 'proj') {
+    if (f.phase === 's') { P.arms = [[-12, -158, -20, -130, -6, -118], [12, -158, -4, -132, 4, -122]]; }
+    else { const fy = -(s.y + s.h / 2); P.arms = [[-12, -158, 18, (fy - 158) / 2, 42, fy - 4], [12, -158, 30, (fy - 158) / 2 + 6, 48, fy + 4]]; }
+  } else if (m.kind === 'rising' && f.phase !== 's') {
+    P.arms[1] = [12, -158, 22, -198, 24, -234];
+    P.legs[1] = f.def.id === 'krit' || f.def.id === 'varun' ? [8, -92, 32, -118, 14, -92] : [8, -92, 28, -80, 18, -46];
+  } else if (m.kind === 'whirl' && f.phase === 'a') {
+    const lx = Math.cos(f.mframe * 0.9) * 72;
+    P.legs = [[-8, -92, -4, -70, -14, -56], [8, -104, lx * 0.5, -112, lx, -118]];
+    P.arms = [[-12, -158, -30, -150, -46, -150], [12, -158, 30, -150, 46, -150]];
+  } else if (m.kind === 'rush' && f.phase !== 's') {
+    if (s.pose === 'punch') P.arms[1] = [12, -152, 40, -144, 66, -140];
+    else if (s.pose === 'knee') P.legs[1] = [8, -92, 38, -98, 20, -60];
+    else if (s.pose === 'head') P.rot = 0.45;
+    else if (s.pose === 'staff') P.arms = [[-12, -152, 8, -140, 26, -136], [12, -152, 32, -140, 52, -136]];
+  }
+}
+function limb(c, pts, w, color, endColor, endSize) {
+  c.strokeStyle = color; c.lineWidth = w; c.lineCap = 'square'; c.lineJoin = 'miter';
+  c.beginPath(); c.moveTo(pts[0], pts[1]); c.lineTo(pts[2], pts[3]); c.lineTo(pts[4], pts[5]); c.stroke();
+  if (endColor) { c.fillStyle = endColor; c.fillRect(pts[4] - endSize / 2, pts[5] - endSize / 2, endSize, endSize); }
+}
+function drawBody(c, L, P, f, t) {
+  const skin = L.skin, legCol = L.legsSkin ? skin : L.pants, armCol = L.sleeves ? L.gi : skin;
+  const fistCol = L.gloves || skin, fistSz = L.gloves ? 19 : 14;
+  // 뒷다리 / 뒷팔
+  limb(c, P.legs[0], 17, shade(legCol, 0.75), shade(L.legsSkin || L.bare ? skin : '#3a2a20', 0.75), 16);
+  limb(c, P.arms[0], 12, shade(armCol, 0.75), shade(fistCol, 0.8), fistSz);
+  if (L.extra === 'armband') { const a = P.arms[0]; c.fillStyle = shade(L.band || '#fff', 0.75); c.fillRect(a[2] - 6, a[3] - 6, 12, 12); }
+  // 몸통
+  const top = P.top, hip = P.hip;
+  c.fillStyle = L.bare ? skin : L.gi; c.fillRect(-22, top, 44, hip - top + 6);
+  if (L.bare) { c.fillStyle = shade(skin, 0.82); c.fillRect(-16, top + 26, 13, 4); c.fillRect(4, top + 26, 13, 4); c.fillRect(-2, top + 38, 4, 28); }
+  else if (L.vest) { c.fillStyle = skin; c.fillRect(-5, top, 10, hip - top - 4); }
+  else { c.fillStyle = shade(L.gi, 0.78); c.beginPath(); c.moveTo(-10, top); c.lineTo(2, top + 34); c.lineTo(12, top); c.lineTo(6, top); c.lineTo(2, top + 24); c.lineTo(-4, top); c.fill();
+    c.fillStyle = skin; c.beginPath(); c.moveTo(-6, top); c.lineTo(2, top + 20); c.lineTo(8, top); c.fill(); }
+  if (L.tie) { c.fillStyle = '#eee'; c.fillRect(-6, top, 14, 22); c.fillStyle = L.tie; c.fillRect(-1, top + 2, 5, 26); }
+  if (L.legsSkin) { c.fillStyle = L.pants; c.fillRect(-24, hip - 14, 48, 36); c.fillStyle = shade(L.pants, 1.3); c.fillRect(-24, hip - 14, 48, 5); }
+  else if (L.belt) { c.fillStyle = L.belt; c.fillRect(-23, hip - 10, 46, 7); c.fillRect(-28, hip - 6, 8, 16); }
+  else if (L.bare) { c.fillStyle = '#222'; c.fillRect(-23, hip - 10, 46, 6); }
+  if (L.extra === 'beads') { c.fillStyle = '#5a2a10'; for (let i = 0; i < 7; i++) { const u = i / 6; c.fillRect(-14 + u * 28 - 3, top + 4 + Math.sin(u * Math.PI) * 26 - 3, 6, 6); } }
+  // 머리
+  const hy = P.head;
+  c.fillStyle = skin; c.fillRect(-15, hy, 30, 32);
+  c.fillRect(-6, hy + 30, 12, 8); // 목
+  drawHair(c, L, hy, f, t);
+  // 앞다리 / 앞팔
+  limb(c, P.legs[1], 17, legCol, L.legsSkin || L.bare ? skin : '#3a2a20', 16);
+  if (L.extra === 'staff') {
+    const a = P.arms[1], b = P.arms[0], dx = a[4] - b[4], dy = a[5] - b[5], len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    c.strokeStyle = '#7a4a1a'; c.lineWidth = 6; c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(b[4] - ux * 50, b[5] - uy * 50); c.lineTo(a[4] + ux * 70, a[5] + uy * 70); c.stroke();
+  }
+  limb(c, P.arms[1], 13, armCol, fistCol, fistSz);
+  if (L.extra === 'armband') { const a = P.arms[1]; c.fillStyle = L.band || '#fff'; c.fillRect(a[2] - 6, a[3] - 6, 12, 12); }
+}
+function drawHair(c, L, hy, f, t) {
+  const hc = L.hair || '#111';
+  switch (L.hairStyle) {
+    case 'spiky': c.fillStyle = hc; c.fillRect(-16, hy - 4, 32, 11); c.fillRect(-16, hy - 4, 8, 20); c.fillRect(-14, hy - 10, 6, 7); c.fillRect(-4, hy - 11, 6, 8); c.fillRect(6, hy - 8, 6, 5); break;
+    case 'blond': c.fillStyle = hc; c.fillRect(-16, hy - 5, 32, 12); c.fillRect(-19, hy - 3, 11, 30); c.fillRect(4, hy - 8, 10, 6); break;
+    case 'short': c.fillStyle = hc; c.fillRect(-16, hy - 4, 32, 11); c.fillRect(-16, hy - 4, 8, 20); break;
+    case 'bald': c.fillStyle = shade(L.skin, 1.18); c.fillRect(-8, hy + 3, 8, 3); break;
+    case 'mohawk': c.fillStyle = hc; c.fillRect(-6, hy - 16, 10, 20); c.fillRect(-12, hy - 6, 22, 5); break;
+    case 'long': c.fillStyle = hc; c.fillRect(-16, hy - 4, 32, 11); c.fillRect(-22, hy - 2, 12, 22); c.fillRect(-26, hy + 18, 9, 40); break;
+    case 'hat': c.fillStyle = hc; c.fillRect(-16, hy + 2, 8, 16); c.fillStyle = '#111'; c.fillRect(-21, hy + 2, 42, 5); c.fillRect(-14, hy - 13, 28, 16); break;
+    case 'mask': c.fillStyle = L.gi; c.fillRect(-17, hy - 4, 34, 38); c.fillStyle = L.skin; c.fillRect(-4, hy + 10, 19, 8); break;
+  }
+  if (L.extra === 'beard') { c.fillStyle = '#eeeeee'; c.fillRect(-2, hy + 22, 18, 20); c.fillRect(-14, hy - 4, 26, 6); }
+  c.fillStyle = '#1a1010'; c.fillRect(7, hy + 12, 4, 4);
+  if (L.band) {
+    const wv = Math.sin(t * 0.25) * 3;
+    c.fillStyle = L.band; c.fillRect(-16, hy + 4, 32, 6);
+    if (L.hairStyle !== 'long') { c.fillRect(-30, hy + 5 + wv * 0.3, 15, 4); c.fillRect(-40, hy + 7 + wv, 11, 4); }
+  }
+}
+function drawFighter(c, f, t, extraScale = 1) {
+  const S = f.def.scale * extraScale;
+  // 그림자
+  c.fillStyle = 'rgba(0,0,0,0.35)';
+  const sw = 36 * S * Math.max(0.5, 1 - f.y / 300);
+  c.beginPath(); c.ellipse(f.x, GROUND + 2, sw, 7, 0, 0, Math.PI * 2); c.fill();
+  c.save();
+  c.translate(Math.round(f.x), GROUND - Math.round(f.y));
+  c.scale(f.facing * S, S);
+  const P = getPose(f);
+  if (P.rot) { if (P.lift) c.translate(0, -P.lift); c.rotate(P.rot); }
+  if (f.invuln > 0 && f.state !== 'attack' && (t >> 1) % 2) c.globalAlpha = 0.6;
+  drawBody(c, f.def.look, P, f, t);
+  c.restore();
+}
+
+// =====================================================================
+// 9. RENDER — 스테이지 (오프스크린 캐시)
+// =====================================================================
+const stageCache = {};
+function makeStage(key) {
+  const o = document.createElement('canvas'); o.width = W; o.height = H;
+  const c = o.getContext('2d');
+  const sky = (stops) => { const g = c.createLinearGradient(0, 0, 0, GROUND); stops.forEach((s, i) => g.addColorStop(i / (stops.length - 1), s)); c.fillStyle = g; c.fillRect(0, 0, W, GROUND); };
+  const floor = (a, b, lines) => {
+    const g = c.createLinearGradient(0, GROUND - 20, 0, H); g.addColorStop(0, a); g.addColorStop(1, b);
+    c.fillStyle = g; c.fillRect(0, GROUND - 20, W, H - GROUND + 20);
+    c.strokeStyle = lines; c.lineWidth = 2;
+    for (let i = -10; i <= 20; i++) { c.beginPath(); c.moveTo(W / 2 + i * 60, GROUND - 20); c.lineTo(W / 2 + i * 140, H); c.stroke(); }
+    for (let y = GROUND; y < H; y += 24) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+  };
+  const R = (x, y, w, h, col) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
+  let seed = 7; const sr = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  switch (key) {
+    case 'japan':
+      sky(['#2a1840', '#a03a50', '#f08a40', '#ffc070']);
+      c.fillStyle = '#ffe0a0'; c.beginPath(); c.arc(720, 250, 60, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#5a2a48'; c.beginPath(); c.moveTo(0, 360); for (let x = 0; x <= W; x += 40) c.lineTo(x, 330 - Math.sin(x * 0.01) * 50 - sr() * 20); c.lineTo(W, GROUND); c.lineTo(0, GROUND); c.fill();
+      // 탑 실루엣
+      c.fillStyle = '#2a1222';
+      for (let i = 0; i < 5; i++) { const w = 150 - i * 22, y = 400 - i * 52; R(200 - w / 2, y, w, 10, '#2a1222'); R(200 - w / 2 + 18, y + 10, w - 36, 42, '#3a1a2e'); }
+      R(196, 120, 8, 40, '#2a1222');
+      // 도리이
+      R(560, 300, 14, 160, '#6a1414'); R(700, 300, 14, 160, '#6a1414'); R(530, 290, 214, 14, '#7a1818'); R(545, 320, 184, 9, '#6a1414');
+      floor('#7a5030', '#3a2010', 'rgba(0,0,0,0.25)');
+      break;
+    case 'usa':
+      sky(['#05051a', '#141440', '#2a2060']);
+      for (let i = 0; i < 60; i++) R(sr() * W, sr() * 200, 2, 2, '#fff');
+      for (let i = 0; i < 12; i++) {
+        const bw = 60 + sr() * 50, bh = 150 + sr() * 200, bx = i * 85 - 20;
+        R(bx, GROUND - bh, bw, bh, '#151530');
+        for (let wy = GROUND - bh + 12; wy < GROUND - 30; wy += 18) for (let wx = bx + 8; wx < bx + bw - 10; wx += 14) if (sr() < 0.45) R(wx, wy, 7, 9, sr() < 0.7 ? '#ffd860' : '#80c0ff');
+      }
+      // 벽돌 담 + 철망
+      R(0, 330, W, 110, '#6a2a20');
+      c.strokeStyle = '#4a1a14'; c.lineWidth = 2;
+      for (let y = 330; y < 440; y += 14) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); for (let x = ((y / 14) % 2) * 20; x < W; x += 40) { c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + 14); c.stroke(); } }
+      c.strokeStyle = 'rgba(180,180,200,0.35)'; c.lineWidth = 1;
+      for (let x = -200; x < W + 200; x += 16) { c.beginPath(); c.moveTo(x, 250); c.lineTo(x + 80, 330); c.stroke(); c.beginPath(); c.moveTo(x + 80, 250); c.lineTo(x, 330); c.stroke(); }
+      floor('#3a3a44', '#1a1a20', 'rgba(255,255,255,0.05)');
+      break;
+    case 'uk':
+      sky(['#5a6070', '#8a909a', '#b0b4b8']);
+      for (let i = 0; i < 6; i++) { c.fillStyle = 'rgba(230,230,235,0.4)'; c.beginPath(); c.ellipse(sr() * W, 60 + sr() * 100, 90, 22, 0, 0, Math.PI * 2); c.fill(); }
+      R(0, 240, W, 200, '#6a6660');
+      for (let x = 0; x < W; x += 60) R(x, 210, 36, 30, '#6a6660');
+      c.strokeStyle = '#4a4640'; c.lineWidth = 2;
+      for (let y = 250; y < 440; y += 22) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); for (let x = ((y / 22) % 2) * 25; x < W; x += 50) { c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + 22); c.stroke(); } }
+      [170, 480, 790].forEach(x => { R(x, 260, 60, 130, '#8a1a1a'); R(x + 20, 300, 20, 20, '#e0c040'); c.fillStyle = '#8a1a1a'; c.beginPath(); c.moveTo(x, 390); c.lineTo(x + 30, 410); c.lineTo(x + 60, 390); c.fill(); });
+      floor('#5a5650', '#2a2824', 'rgba(0,0,0,0.3)');
+      break;
+    case 'china':
+      sky(['#200810', '#701820', '#c04020']);
+      for (let i = 0; i < 7; i++) { const x = i * 150 - 20; R(x, 300, 130, 140, '#3a1410'); R(x - 10, 290, 150, 16, '#5a1a10'); R(x + 10, 330, 110, 50, sr() < 0.5 ? '#c08020' : '#8a3a20'); }
+      c.strokeStyle = '#1a0806'; c.lineWidth = 2; c.beginPath(); c.moveTo(0, 150); c.quadraticCurveTo(W / 2, 230, W, 150); c.stroke();
+      for (let i = 1; i < 12; i++) { const x = i * 80, y = 150 + Math.sin((i / 12) * Math.PI) * 40; R(x - 12, y, 24, 30, '#e03020'); R(x - 8, y + 4, 16, 22, '#ff7040'); R(x - 3, y + 30, 6, 8, '#e0c040'); }
+      floor('#6a2a1a', '#2a0e08', 'rgba(0,0,0,0.3)');
+      break;
+    case 'thai':
+      sky(['#3a2050', '#c06030', '#f0c050']);
+      c.fillStyle = '#fff0b0'; c.beginPath(); c.arc(480, 300, 80, 0, Math.PI * 2); c.fill();
+      [[120, 1], [360, 0.7], [620, 0.8], [840, 1.1]].forEach(([x, s]) => {
+        c.fillStyle = '#4a2a20';
+        c.fillRect(x - 60 * s, GROUND - 60 * s, 120 * s, 60 * s);
+        c.beginPath(); c.moveTo(x - 50 * s, GROUND - 60 * s); c.quadraticCurveTo(x, GROUND - 220 * s, x + 50 * s, GROUND - 60 * s); c.fill();
+        c.fillRect(x - 4 * s, GROUND - 280 * s, 8 * s, 80 * s);
+      });
+      [[40, 300], [260, 330], [730, 310], [930, 290]].forEach(([x, y]) => { R(x - 4, y, 8, GROUND - y, '#2a1a10'); c.fillStyle = '#1a3a14'; for (let a = 0; a < 6; a++) { c.beginPath(); c.ellipse(x + Math.cos(a) * 28, y + Math.sin(a) * 8, 34, 8, a, 0, Math.PI * 2); c.fill(); } });
+      floor('#8a6a40', '#3a2a14', 'rgba(0,0,0,0.25)');
+      break;
+    default: // dojo
+      sky(['#3a2410', '#5a3a1a', '#6a4620']);
+      for (let x = 0; x < W; x += 80) R(x, 0, 6, GROUND, '#2a1808');
+      R(0, 90, W, 10, '#2a1808');
+      R(410, 130, 140, 210, '#e8dcc0'); R(410, 124, 140, 8, '#3a2410'); R(410, 338, 140, 8, '#3a2410');
+      c.fillStyle = '#1a1010'; c.font = 'bold 90px serif'; c.textAlign = 'center'; c.fillText('武', 480, 270);
+      [120, 780].forEach(x => { R(x, 150, 60, 160, '#8a1a1a'); R(x + 10, 160, 40, 140, '#a02424'); });
+      floor('#9a7040', '#4a3018', 'rgba(0,0,0,0.25)');
+  }
+  return o;
+}
+function stageImg(key) { return stageCache[key] || (stageCache[key] = makeStage(key)); }
+
+// =====================================================================
+// 10. RENDER — HUD / 텍스트
+// =====================================================================
+function text(s, x, y, size, color = '#fff', align = 'center', stroke = '#000') {
+  ctx.font = `bold ${size}px "Courier New", monospace`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  if (stroke) { ctx.lineWidth = Math.max(3, size / 7); ctx.strokeStyle = stroke; ctx.lineJoin = 'round'; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = color; ctx.fillText(s, x, y);
+}
+function drawHUD(m) {
+  const bw = 370, bh = 22, y = 26;
+  m.f.forEach((f, i) => {
+    const x = i === 0 ? 60 : W - 60 - bw;
+    ctx.fillStyle = '#000'; ctx.fillRect(x - 3, y - 3, bw + 6, bh + 6);
+    ctx.fillStyle = '#a01818'; ctx.fillRect(x, y, bw, bh);
+    const dk = f.dispHp / f.maxHp, hk = f.hp / f.maxHp;
+    // 체력은 중앙 쪽에서부터 줄어든다
+    ctx.fillStyle = '#ff6040';
+    if (i === 0) ctx.fillRect(x, y, bw * dk, bh); else ctx.fillRect(x + bw * (1 - dk), y, bw * dk, bh);
+    ctx.fillStyle = hk < 0.25 && (frameNo >> 3) % 2 ? '#fff060' : '#f8d020';
+    if (i === 0) ctx.fillRect(x, y, bw * hk, bh); else ctx.fillRect(x + bw * (1 - hk), y, bw * hk, bh);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(x, y, bw, 4);
+    text(f.def.name, i === 0 ? x : x + bw, y + bh + 18, 20, '#fff', i === 0 ? 'left' : 'right');
+    for (let w = 0; w < m.wins[i]; w++) {
+      const cx = i === 0 ? x + bw - 14 - w * 24 : x + 14 + w * 24;
+      ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(cx, y + bh + 18, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffcc4d'; ctx.beginPath(); ctx.arc(cx, y + bh + 18, 7, 0, Math.PI * 2); ctx.fill();
+    }
+  });
+  ctx.fillStyle = '#000'; ctx.fillRect(W / 2 - 32, 14, 64, 50);
+  text(String(Math.max(0, m.timer)).padStart(2, '0'), W / 2, 40, 38, m.timer <= 10 ? '#ff5050' : '#fff');
+}
+function drawProj(p, t) {
+  const x = p.x, y = GROUND - p.y - p.h / 2;
+  if (p.kind === 'ki') {
+    ctx.fillStyle = 'rgba(90,170,255,0.35)'; ctx.fillRect(x - p.vx * 3 - 18, y - 12, 36, 24);
+    ctx.fillStyle = '#5ab4ff'; ctx.fillRect(x - 22, y - 15, 44, 30);
+    ctx.fillStyle = '#cfeaff'; ctx.fillRect(x - 14, y - 9, 28, 18);
+    ctx.fillStyle = '#fff'; ctx.fillRect(x - 6, y - 5, 12, 10);
+  } else if (p.kind === 'orb') {
+    ctx.fillStyle = 'rgba(255,200,60,0.4)'; ctx.beginPath(); ctx.arc(x, y, 24 + Math.sin(t * 0.5) * 3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffd040'; ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2); ctx.fill();
+  } else if (p.kind === 'star') {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(p.t * 0.6); ctx.fillStyle = '#c8c8d8';
+    ctx.fillRect(-12, -3, 24, 6); ctx.fillRect(-3, -12, 6, 24); ctx.fillStyle = '#555'; ctx.fillRect(-3, -3, 6, 6); ctx.restore();
+  } else {
+    ctx.fillStyle = 'rgba(255,120,20,0.4)'; ctx.fillRect(x - p.vx * 3 - 20, y - 12, 40, 24);
+    ctx.fillStyle = '#ff7a1a'; ctx.fillRect(x - 22, y - 14, 44, 28);
+    ctx.fillStyle = '#ffd060'; ctx.fillRect(x - 12, y - 8, 24, 16);
+  }
+}
+function drawDebug(m) {
+  const R = (b, fill) => { ctx.fillStyle = fill; ctx.fillRect(b.x1, GROUND - b.y2, b.x2 - b.x1, b.y2 - b.y1); };
+  m.f.forEach(f => {
+    f.getHurt().forEach(b => R(b, 'rgba(60,120,255,0.4)'));
+    const hb = f.getHitbox(); if (hb) R(hb.box, 'rgba(255,40,40,0.55)');
+    R({ x1: f.x - HALF, x2: f.x + HALF, y1: f.y, y2: f.y + 6 }, 'rgba(60,255,90,0.8)');
+    const lbl = f.state + (f.move ? ':' + (f.move.key || f.move.name) + ' ' + f.phase + f.mframe : '') + (f.stun > 0 && (f.state === 'hitstun' || f.state === 'blockstun') ? ' stun' + f.stun : '');
+    text(lbl, f.x, GROUND - f.y - 230 * f.def.scale, 12, '#7fff7f', 'center');
+    text(f.pad.hist.slice(-12).join(''), f.x, GROUND + 30, 12, '#ffff80', 'center');
+  });
+  m.projs.forEach(p => R({ x1: p.x - p.w / 2, x2: p.x + p.w / 2, y1: p.y, y2: p.y + p.h }, 'rgba(255,240,40,0.5)'));
+  text('DEBUG  hitstop:' + m.hitstop + '  input:' + Input.mode, 10, 80, 12, '#7fff7f', 'left');
+}
+function renderMatch(m) {
+  ctx.save();
+  if (m.shake > 0) ctx.translate((Math.random() * 2 - 1) * m.shakeAmp * (m.shake / 8), (Math.random() * 2 - 1) * m.shakeAmp * (m.shake / 8) * 0.5);
+  ctx.drawImage(stageImg(m.stage), 0, 0);
+  // 공격 중인 캐릭터를 앞에
+  const order = [...m.f].sort((a, b) => (a.state === 'attack' ? 1 : 0) - (b.state === 'attack' ? 1 : 0));
+  order.forEach(f => drawFighter(ctx, f, frameNo));
+  m.projs.forEach(p => drawProj(p, frameNo));
+  m.sparks.forEach(s => { ctx.fillStyle = s.color; ctx.fillRect(s.x - s.size / 2, s.y - s.size / 2, s.size, s.size); });
+  ctx.restore();
+  drawHUD(m);
+  if (debug) drawDebug(m);
+  if (m.banner) {
+    const big = m.banner === 'FIGHT!' || m.banner.includes('K.O.');
+    text(m.banner, W / 2, 230, big ? 86 : 64, m.banner.includes('K.O.') ? '#ff4030' : '#ffcc4d');
+    if (m.phase === 'end' && m.pf > 50) text(m.sub, W / 2, 310, 40, '#fff');
+  }
+}
+
+// =====================================================================
+// 11. SCENES / ARCADE (1P 전용)
+// =====================================================================
+const Game = { scene: 'title', t: 0, sel: 0, arcade: null, match: null, result: null, cont: 0, vs: null };
+function go(scene) { Game.scene = scene; Game.t = 0; }
+const anyBtn = () => Input.menu.includes('b');
+const dummy = (def, x, facing) => { const f = new Fighter(def, new Pad(-1), 0); f.x = x; f.facing = facing; return f; };
+
+function startArcade() {
+  Game.arcade = { cleared: new Set(), country: null, index: 0 };
+  Game.sel = 0; go('select');
+}
+function arcadeLevel() { const a = Game.arcade; return Math.min(9, a.cleared.size * 2 + a.index); }
+const BASE4 = ['japan', 'usa', 'uk', 'china'];
+function thaiUnlocked() { return BASE4.every(c => Game.arcade.cleared.has(c)); }
+function countryOpen(c) { const a = Game.arcade; return c === 'thai' ? (thaiUnlocked() && !a.cleared.has('thai')) : !a.cleared.has(c); }
+
+function startCpuFight() {
+  const a = Game.arcade, opp = COUNTRIES[a.country].fighters[a.index];
+  // 1P 슬롯 = 플레이어 KAI, 2P 슬롯 = 항상 CPU
+  const slots = [{ def: KAI, isCPU: false }, { def: opp, isCPU: true, level: arcadeLevel() }];
+  Game.vs = { defs: [KAI, opp], country: a.country, next: () => {
+    Game.match = new Match({ type: 'arcade', slots, stage: a.country, onEnd: arcadeEnd });
+    go('fight');
+  } };
+  go('vs');
+}
+function arcadeEnd(winner) {
+  const a = Game.arcade;
+  if (winner === 0) {
+    Game.result = { title: 'YOU WIN', sub: 'KAI 승리!', def: KAI, next: () => {
+      a.index++;
+      if (a.index >= 2) {
+        a.cleared.add(a.country); a.index = 0;
+        if (a.country === 'thai') return go('ending');
+        Game.result = null;
+        if (thaiUnlocked() && !a.cleared.has('thai')) Game.unlockMsg = 120;
+        Game.sel = Math.max(0, ORDER.findIndex(countryOpen)); go('select');
+      } else startCpuFight();
+    } };
+    go('result');
+  } else { Game.cont = 10; go('continue'); }
+}
+
+const Scenes = {
+  title: {
+    update() { if (anyBtn()) { Sfx.call(); startArcade(); } },
+    render() {
+      ctx.drawImage(stageImg('dojo'), 0, 0);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+      drawFighter(ctx, dummy(KAI, 250, 1), Game.t);
+      drawFighter(ctx, dummy(CPUS.VARUN, 710, -1), Game.t);
+      text("IRON FIST '87", W / 2, 120, 84, '#ffcc4d', 'center', '#7a1010');
+      text('— 1987 ARCADE STYLE FIGHTING —', W / 2, 180, 18, '#fff');
+      if ((Game.t >> 5) % 2 === 0) text('PRESS START', W / 2, 280, 40, '#fff');
+      text('펀치/킥 버튼 또는 Enter로 시작', W / 2, 330, 16, '#ffcc4d');
+      text('© 1987 ORIGINAL — 1P ARCADE · 단일 HTML · 외부 에셋 0', W / 2, 520, 12, '#888', 'center', null);
+    },
+  },
+  select: {
+    update() {
+      const mm = Input.menu;
+      if (Game.unlockMsg > 0) Game.unlockMsg--;
+      const open = ORDER.filter(countryOpen);
+      if (!open.length) return;
+      if (!countryOpen(ORDER[Game.sel])) Game.sel = ORDER.indexOf(open[0]);
+      let dir = 0;
+      if (mm.includes('r') || mm.includes('d')) dir = 1;
+      if (mm.includes('l') || mm.includes('u')) dir = -1;
+      if (dir) { let i = open.indexOf(ORDER[Game.sel]); i = (i + dir + open.length) % open.length; Game.sel = ORDER.indexOf(open[i]); Sfx.select(); }
+      if (mm.includes('b')) { const a = Game.arcade; a.country = ORDER[Game.sel]; a.index = 0; Sfx.call(); startCpuFight(); }
+    },
+    render() {
+      const a = Game.arcade;
+      ctx.fillStyle = '#0a0a1e'; ctx.fillRect(0, 0, W, H);
+      text('SELECT YOUR DESTINATION', W / 2, 44, 34, '#ffcc4d');
+      text('KAI  ·  클리어 ' + BASE4.filter(c => a.cleared.has(c)).length + '/4', W / 2, 80, 16, '#aaa');
+      const pos = { japan: [40, 110], usa: [260, 110], uk: [480, 110], china: [700, 110], thai: [370, 320] };
+      ORDER.forEach(c => {
+        const [x, y] = pos[c], w = 220, h = 190, cl = a.cleared.has(c), locked = c === 'thai' && !thaiUnlocked();
+        const sel = ORDER[Game.sel] === c && countryOpen(c);
+        ctx.drawImage(stageImg(c), 0, 0, W, H, x + 10, y + 10, w - 20, (w - 20) * 9 / 16);
+        if (locked || cl) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x + 10, y + 10, w - 20, (w - 20) * 9 / 16); }
+        ctx.strokeStyle = sel ? ((Game.t >> 3) % 2 ? '#ffcc4d' : '#fff') : '#3a3f7a'; ctx.lineWidth = sel ? 5 : 2; ctx.strokeRect(x + 6, y + 6, w - 12, h - 12);
+        text(COUNTRIES[c].name + (c === 'thai' ? '  (FINAL)' : ''), x + w / 2, y + 140, 22, sel ? '#ffcc4d' : '#fff');
+        text(locked ? '4개국 클리어 시 해금' : COUNTRIES[c].fighters.map(d => d.name).join('  ·  '), x + w / 2, y + 168, 13, '#bbb', 'center', null);
+        if (locked) { ctx.fillStyle = '#ccc'; ctx.fillRect(x + w / 2 - 18, y + 58, 36, 28); ctx.strokeStyle = '#ccc'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x + w / 2, y + 58, 12, Math.PI, 0); ctx.stroke(); }
+        if (cl) text('CLEAR ✔', x + w / 2, y + 70, 26, '#5f5');
+      });
+      if (Game.unlockMsg > 0 && (Game.t >> 3) % 2) text('THAILAND UNLOCKED!', W / 2, 290, 30, '#ff7040');
+      text('방향키 선택 · 공격 버튼 결정', W / 2, 525, 14, '#888', 'center', null);
+    },
+  },
+  vs: {
+    update() { if ((Game.t > 40 && anyBtn()) || Game.t >= 160) Game.vs.next(); },
+    render() {
+      const v = Game.vs;
+      ctx.drawImage(stageImg(v.country), 0, 0);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
+      const slide = Math.min(1, Game.t / 25);
+      drawFighter(ctx, dummy(v.defs[0], lerp(-100, 240, slide), 1), Game.t, 1.3);
+      drawFighter(ctx, dummy(v.defs[1], lerp(W + 100, 720, slide), -1), Game.t, 1.3);
+      text(v.defs[0].name, 240, 90, 44, '#fff'); text(v.defs[1].name, 720, 90, 44, '#fff');
+      text(v.defs[0].desc || '', 240, 130, 16, '#ccc'); text((v.defs[1].desc || '') + '  [CPU]', 720, 130, 16, '#ccc');
+      text('VS', W / 2, 250, 96, '#ff4030', 'center', '#fff');
+      text(COUNTRIES[v.country].name + '  STAGE ' + (Game.arcade.index + 1), W / 2, 340, 22, '#ffcc4d');
+    },
+  },
+  fight: {
+    update() { const m = Game.match; if (!m.over) m.update(); },
+    render() { renderMatch(Game.match); },
+  },
+  result: {
+    update() { if (Game.t >= 200 || (Game.t > 50 && anyBtn())) Game.result.next(); },
+    render() {
+      const r = Game.result;
+      ctx.fillStyle = '#0a0a1e'; ctx.fillRect(0, 0, W, H);
+      const f = dummy(r.def, 300, 1); f.state = 'win'; drawFighter(ctx, f, Game.t, 1.4);
+      text(r.title, 640, 200, 56, '#ffcc4d');
+      text(r.sub || '', 640, 270, 20, '#fff');
+    },
+  },
+  continue: {
+    update() {
+      if (Game.t > 20 && anyBtn()) { startCpuFight(); return; }
+      if (Game.t % 60 === 59) { Game.cont--; Sfx.beep(440, 0.1); }
+      if (Game.cont < 0) go('gameover');
+    },
+    render() {
+      ctx.fillStyle = '#100508'; ctx.fillRect(0, 0, W, H);
+      text('CONTINUE?', W / 2, 180, 64, '#ff5050');
+      text(String(Math.max(0, Game.cont)), W / 2, 300, 120, '#fff');
+      text('공격 버튼을 누르면 같은 상대와 재도전', W / 2, 420, 18, '#ccc');
+    },
+  },
+  gameover: {
+    update() { if (Game.t >= 180 || (Game.t > 40 && anyBtn())) go('title'); },
+    render() { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); text('GAME OVER', W / 2, H / 2, 72, '#ff4030'); },
+  },
+  ending: {
+    update() { if (Game.t > 180 && anyBtn()) go('title'); },
+    render() {
+      ctx.drawImage(stageImg('thai'), 0, 0);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H);
+      const f = dummy(KAI, 200, 1); f.state = 'win'; drawFighter(ctx, f, Game.t, 1.3);
+      const lines = ['CONGRATULATIONS!', '', 'KAI는 다섯 나라의 강자를 모두 꺾고', '무에타이의 왕 VARUN마저 쓰러뜨렸다.', '', '그러나 진정한 강함을 향한 길은', '이제 막 시작되었을 뿐이다...', '', "IRON FIST '87  —  THE END"];
+      lines.forEach((s, i) => { const y = 110 + i * 38 - Math.max(0, Game.t - 400) * 0.3; if (Game.t > i * 20) text(s, 600, y, i === 0 ? 40 : 20, i === 0 ? '#ffcc4d' : '#fff'); });
+      if (Game.t > 180 && (Game.t >> 5) % 2) text('PRESS ANY ATTACK BUTTON', 600, 500, 16, '#ffcc4d');
+    },
+  },
+};
+
+// =====================================================================
+// 12. TOP UI BAR
+// =====================================================================
+const btnInput = document.getElementById('btnInput'), btnDebug = document.getElementById('btnDebug'), btnSound = document.getElementById('btnSound');
+btnInput.addEventListener('click', () => {
+  Input.mode = Input.mode === 'keydown' ? 'negedge' : 'keydown';
+  playerPad.buf = [];
+  btnInput.textContent = 'INPUT: ' + (Input.mode === 'keydown' ? 'KEYDOWN' : 'NEG-EDGE');
+  btnInput.classList.toggle('on', Input.mode === 'negedge');
+  btnInput.blur();
+});
+function toggleDebug() { debug = !debug; btnDebug.classList.toggle('on', debug); }
+btnDebug.addEventListener('click', () => { toggleDebug(); btnDebug.blur(); });
+btnSound.addEventListener('click', () => {
+  Sfx.init(); Sfx.on = !Sfx.on;
+  btnSound.textContent = Sfx.on ? 'SOUND ON' : 'SOUND OFF';
+  btnSound.classList.toggle('on', Sfx.on);
+  btnSound.blur();
+});
+
+// =====================================================================
+// 13. MAIN LOOP — 고정 60Hz 타임스텝
+// =====================================================================
+function tick() {
+  frameNo++;
+  Input.process();
+  Game.t++;
+  Scenes[Game.scene].update();
+}
+let last = performance.now(), acc = 0;
+function frame(now) {
+  acc += Math.min((now - last) / 1000, 0.25); last = now;
+  let n = 0;
+  while (acc >= DT && n < 5) { tick(); acc -= DT; n++; }
+  if (n >= 5) acc = 0;
+  Scenes[Game.scene].render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// 테스트용 훅
+window.__IF87 = { Game, Match, Fighter, Pad, matchCmd, NORMALS, KAI, CPUS, playerPad, Input, tick };
+})();
+</script>
+</body>
+</html>
